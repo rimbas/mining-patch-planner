@@ -1,5 +1,6 @@
 local enums = require("mpp.enums")
 local blacklist = require("mpp.blacklist")
+local whitelist = require("mpp.whitelist")
 local floor, ceil = math.floor, math.ceil
 local min, max = math.min, math.max
 local abs = math.abs
@@ -197,6 +198,7 @@ end
 ---@field extent_negative number
 ---@field extent_positive number
 ---@field supports_fluids boolean
+---@field requires_fluids boolean
 ---@field oversized boolean Is mining drill oversized
 ---@field pipe_left table<defines.direction, number> Y height on left side
 ---@field pipe_right table<defines.direction, number> Y height on right side
@@ -317,46 +319,58 @@ function mpp_util.miner_struct(mining_drill_name, for_blueprint)
 		output_rotated[EAST].x, output_rotated[EAST].y = output_rotated[EAST][1], output_rotated[EAST][2]
 		miner.output_rotated = output_rotated
 	end
-	
+
+	miner.requires_fluids = false
 	--pipe height stuff
 	if miner_proto.fluidbox_prototypes and #miner_proto.fluidbox_prototypes > 0 then
-		local connections = miner_proto.fluidbox_prototypes[1].pipe_connections
+		local fluidbox_prototypes = miner_proto.fluidbox_prototypes
+		if prototypes.entity[miner.name.."-fuel-filter"] then -- diesel machine compat...
+			miner.requires_fluids = true
+			local fluid_filter = prototypes.entity[miner.name.."-fuel-filter"]
+			fluidbox_prototypes = fluid_filter.fluidbox_prototypes
+		end
+		
+		for _, fluidbox_proto in ipairs(fluidbox_prototypes) do
+			local connections = fluidbox_proto.pipe_connections
 
-		for _, conn in pairs(connections) do
-			---@cast conn PipeConnectionDefinition
-			if conn.direction == WEST and miner.pipe_left == nil then
-				local pos = floor(conn.positions[1].y) + floor(miner.size/2)
-				miner.pipe_left = {
-					[NORTH] = pos,
-					[EAST] = pos,
-					[SOUTH] = miner.size - pos-1,
-					[WEST] = miner.size - pos-1,
-				}
-			elseif conn.direction == EAST and miner.pipe_right == nil then
-				local pos = floor(conn.positions[1].y) + floor(miner.size/2)
-				miner.pipe_right = {
-					[NORTH] = pos,
-					[EAST] = pos,
-					[SOUTH] = miner.size - pos-1,
-					[WEST] = miner.size - pos-1,
-				}
-			elseif conn.direction == SOUTH and miner.pipe_back == nil then
-				local pos = floor(conn.positions[1].x) + floor(miner.size/2)
-				miner.pipe_back = {
-					[NORTH] = {pos},
-					[EAST] = {pos},
-					[SOUTH] = {miner.size - pos-1},
-					[WEST] = {miner.size - pos-1},
-				}
-			elseif conn.direction == SOUTH then
-				local pos = conn.positions[1].x + floor(miner.size/2)
-				table.insert(miner.pipe_back[NORTH], pos)
-				table.insert(miner.pipe_back[EAST], pos)
-				table.insert(miner.pipe_back[SOUTH], miner.size - pos-1)
-				table.insert(miner.pipe_back[WEST], miner.size - pos-1)
+			for _, conn in pairs(connections) do
+				---@cast conn PipeConnectionDefinition
+				if conn.direction == WEST and miner.pipe_left == nil then
+					local pos = floor(conn.positions[1].y) + floor(miner.size/2)
+					miner.pipe_left = {
+						[NORTH] = pos,
+						[EAST] = pos,
+						[SOUTH] = miner.size - pos-1,
+						[WEST] = miner.size - pos-1,
+					}
+				elseif conn.direction == EAST and miner.pipe_right == nil then
+					local pos = floor(conn.positions[1].y) + floor(miner.size/2)
+					miner.pipe_right = {
+						[NORTH] = pos,
+						[EAST] = pos,
+						[SOUTH] = miner.size - pos-1,
+						[WEST] = miner.size - pos-1,
+					}
+				elseif conn.direction == SOUTH and miner.pipe_back == nil then
+					local pos = floor(conn.positions[1].x) + floor(miner.size/2)
+					miner.pipe_back = {
+						[NORTH] = {pos},
+						[EAST] = {pos},
+						[SOUTH] = {miner.size - pos-1},
+						[WEST] = {miner.size - pos-1},
+					}
+				elseif conn.direction == SOUTH then
+					local pos = conn.positions[1].x + floor(miner.size/2)
+					table.insert(miner.pipe_back[NORTH], pos)
+					table.insert(miner.pipe_back[EAST], pos)
+					table.insert(miner.pipe_back[SOUTH], miner.size - pos-1)
+					table.insert(miner.pipe_back[WEST], miner.size - pos-1)
+				end
+			end
+			if miner.pipe_left ~= nil and miner.pipe_right ~= nil then
+				break
 			end
 		end
-
 		-- miner.pipe_left = floor(miner.size / 2) + miner.parity
 		-- miner.pipe_right = floor(miner.size / 2) + miner.parity
 		
@@ -1091,6 +1105,7 @@ end
 function mpp_util.protype_has_script_create_effect(prototype)
 	local create_effect = prototype.created_effect
 	if create_effect == nil then return false end
+	if whitelist[prototype.name] then return false end
 
 	for _, effect in pairs(create_effect) do
 		if effect.action_delivery == nil then return false end

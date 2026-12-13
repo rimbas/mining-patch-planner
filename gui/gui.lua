@@ -603,7 +603,7 @@ local function update_miner_selection(player)
 		if mpp_util.check_filtered(miner_proto) or miner.filtered then goto skip_miner end
 		if mpp_util.check_entity_hidden(player_data, "miner", miner_proto) then goto skip_miner end
 
-		local is_restricted = common.is_miner_restricted(miner, restrictions) or not layout:restriction_miner(miner)
+ 		local is_restricted = common.is_miner_restricted(miner, restrictions) or not layout:restriction_miner(miner)
 		if not player_data.entity_filtering_mode and is_restricted then goto skip_miner end
 
 		---@type List<LocalisedString>

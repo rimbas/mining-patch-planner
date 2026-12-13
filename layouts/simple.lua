@@ -1024,7 +1024,7 @@ function layout:prepare_pipe_layout(state)
 
 	local next_step = "prepare_pole_layout"
 	if state.pipe_choice == "none"
-		or (not state.requires_fluid and not state.force_pipe_placement_choice)
+		or (not state.requires_fluid and not state.force_pipe_placement_choice and not state.miner.requires_fluids)
 		or (not state.miner.supports_fluids)
 	then
 		state.place_pipes = false
