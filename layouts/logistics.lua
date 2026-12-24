@@ -20,37 +20,28 @@ layout.do_power_pole_joiners = true
 ---@param state SimpleState
 function layout:prepare_belt_layout(state)
 	local G, M, P = state.grid, state.miner, state.pole
-	local belts = state.belts
-	local output_rotated = M.output_rotated
-	local logistics_choice, quality_choice = state.logistics_choice, state.logistics_quality_choice
-	
-	local builder_belts = List()
-	state.builder_belts = builder_belts
-	for _, belt in ipairs(belts) do
-		local y, x_collection = belt.y, {}
-		
-		local function iterate_lane(lane)
-			if not lane then return end
-			for _, drill in ipairs(lane) do
-				local output_pos = output_rotated[drill.direction]
-				x_collection[drill.x + output_pos.x] = true
-			end
-		end
-		iterate_lane(belt.lane1)
-		iterate_lane(belt.lane2)
-		
-		for x, _ in pairs(x_collection) do
-			builder_belts:push{
-				name=logistics_choice,
-				quality=quality_choice,
+	-- Adjacent drills can share a chest. Use the actual drop tile also for
+	-- staggered layouts, where neighbouring drills can face different ways.
+	local occupied, chests = {}, List()
+	state.builder_belts = chests
+	for _,drill in ipairs(state.best_attempt.miners) do
+		local out = M.output_rotated[drill.direction]
+		local x,y = drill.x + out.x, drill.y + out.y
+		local tile = G:get_tile(x,y)
+		if not occupied[tile] then
+			occupied[tile] = true
+			chests:push{
+				name=state.logistics_choice,
+				quality=state.logistics_quality_choice,
 				thing="belt",
 				grid_x=x,
 				grid_y=y,
 			}
-			G:build_thing_simple(x, y, "belt")
+			G:build_thing_simple(x,y,"belt")
 		end
 	end
-	
+
+	if P.size == 2 and self.restrictions.lamp_available then return "prepare_lamp_layout" end
 	if (
 		self.do_power_pole_joiners
 		and state.pole_choice ~= "none"

@@ -1,5 +1,6 @@
 
 local common = require("layouts.common")
+local thin_poles = require("mpp.thin_poles")
 local simple = require("layouts.simple")
 local mpp_util = require("mpp.mpp_util")
 local builder = require("mpp.builder")
@@ -20,7 +21,7 @@ layout.restrictions.miner_size = {3, 5}
 layout.restrictions.miner_radius = {1, 20}
 layout.restrictions.uses_underground_belts = true
 layout.restrictions.pole_omittable = true
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 layout.restrictions.pole_length = {5, 10e3}
 layout.restrictions.pole_supply_area = {2.5, 10e3}
 layout.restrictions.pole_zero_gap = false
@@ -39,8 +40,7 @@ layout.do_power_pole_joiners = false
 ---@param state SuperCompactState
 function layout:validate(state)
 	if state.miner_choice == "big-mining-drill" then
-		local belt = mpp_util.belt_struct(state.belt_choice)
-		if (belt.underground_reach or 0) < 8 then
+		if self.restrictions.belt_available and (mpp_util.belt_struct(state.belt_choice).underground_reach or 0) < 8 then
 			return nil, {"mpp.msg_big_drill_belt"}
 		end
 		local pole = mpp_util.pole_struct(state.pole_choice, state.pole_quality_choice)
@@ -64,6 +64,7 @@ function layout:_placement_attempt(state, attempt)
 	local grid = state.grid
 	local M = state.miner
 	local size, area = M.size, M.area
+	local gap = state.pole.size == 2 and 2 or 0
 	local miners, postponed = {}, {}
 	local heuristic_values = common.init_heuristic_values()
 	local lane_layout = {}
@@ -85,7 +86,7 @@ function layout:_placement_attempt(state, attempt)
 		for y = 1 + shift_y + start_y, state.coords.th + 2, size * 3 + 1 do
 			if not lane_layout[row_index] then lane_layout[row_index] = {y=y, row_index=row_index} end
 			local ix = 1
-			for x = 1 + shift_x + start_x, state.coords.tw + 2, size * 2 do
+			for x = 1 + shift_x + start_x, state.coords.tw + 2, size * 2 + gap do
 				local tile = grid:get_tile(x, y) --[[@as GridTile]]
 				local mirror = (direction == EAST) and (ix % 2 == 0)
 				---@type MinerPlacementInit
@@ -123,11 +124,11 @@ function layout:_placement_attempt(state, attempt)
 	local offset = (size + 1) / 2
 	local pitch = size + offset
 	miner_stagger(0, -offset, SOUTH, 1)
-	miner_stagger(size, 0, EAST, 1)
+	miner_stagger(size+gap, 0, EAST, 1)
 	miner_stagger(0, offset, NORTH, 2)
-	miner_stagger(size, pitch-offset, SOUTH, 3)
+	miner_stagger(size+gap, pitch-offset, SOUTH, 3)
 	miner_stagger(0, pitch, EAST, 3)
-	miner_stagger(size, pitch+offset, NORTH, 4)
+	miner_stagger(size+gap, pitch+offset, NORTH, 4)
 
 	local result = {
 		sx = shift_x,
@@ -397,6 +398,39 @@ function layout:prepare_miner_layout(state)
 	return "prepare_pole_layout"
 end
 
+-- Two-tile poles occupy the gap between each pair of drill columns, one
+-- tile below the belt. Leave the belt row free for the side drill's output.
+local function wide_poles(state)
+	local m, p, attempt = state.miner, state.pole, state.best_attempt
+	local dx, dy = 2*m.size+2, m.size+m.middle+1
+	local x0, y0 = attempt.sx+m.size+1.5, attempt.sy+m.middle+2.5
+	local left, right, top, bottom
+	for _, drill in ipairs(attempt.miners) do
+		local col = floor((drill.origin_x-x0)/dx + 0.5)
+		local row = floor((drill.origin_y-y0)/dy + 0.5)
+		left, right = mina(left, col), maxa(right, col)
+		top, bottom = mina(top, row), maxa(bottom, row)
+	end
+	if not left then return end
+
+	-- A supply square must overlap a drill, not just touch its edge.
+	-- Always include the last row/column for coverage at the patch boundary.
+	local span = min(p.wire, 2*p.radius+m.size-1)
+	local step_x, step_y = max(1, floor(span/dx)), max(1, floor(span/dy))
+	for iy=0,ceil((bottom-top)/step_y) do
+		local y = y0 + min(bottom, top+iy*step_y)*dy
+		for ix=0,ceil((right-left)/step_x) do
+			local x = x0 + min(right, left+ix*step_x)*dx
+			state.builder_power_poles:push{
+				name=state.pole_choice, quality=state.pole_quality_choice,
+				thing="pole", grid_x=x, grid_y=y, radius=1,
+				no_light=true, ix=ix+1, iy=iy+1,
+			}
+			state.grid:build_thing(floor(x), floor(y), "pole", 1)
+		end
+	end
+end
+
 ---@param self SuperCompactLayout
 ---@param state SuperCompactState
 ---@return CallbackState
@@ -410,6 +444,12 @@ function layout:prepare_pole_layout(state)
 	---@type List<PowerPoleGhostSpecification>
 	local builder_power_poles = List()
 	state.builder_power_poles = builder_power_poles
+	if state.pole.size == 2 then
+		wide_poles(state)
+		thin_poles(state)
+		state.belt_start_adjust = 0
+		return next_step
+	end
 	
 	local belt_start_adjust = 0
 	
@@ -451,6 +491,7 @@ function layout:prepare_pole_layout(state)
 		end
 	end
 	
+	if pole_choice ~= "none" then thin_poles(state) end
 	state.belt_start_adjust = belt_start_adjust
 	
 	return next_step

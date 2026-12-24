@@ -1928,15 +1928,15 @@ function layout:placement_poles(state)
 	local create_entity = builder.create_entity_builder(state)
 
 	-- Long automatic wire connections can leave separate networks in a dense grid.
-	local nodes = state.layout_choice == "simple" and {}
+	local nodes = {}
 	for _, pole in ipairs(state.builder_power_poles or {}) do
 		local ghost = create_entity(pole)
-		if nodes and ghost and ghost.valid then
+		if ghost and ghost.valid then
 			local wire = ghost.get_wire_connector(defines.wire_connector_id.pole_copper, true)
 			nodes[#nodes+1] = {x=pole.grid_x, y=pole.grid_y, wire=wire}
 		end
 	end
-	if nodes then connect_nearest(nodes, state.pole.wire) end
+	connect_nearest(nodes, state.pole.wire)
 
 	return next_step
 end

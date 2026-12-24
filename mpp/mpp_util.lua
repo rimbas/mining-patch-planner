@@ -838,7 +838,7 @@ function mpp_util.calculate_pole_coverage_simple(state, miner_count, lane_count)
 		bad_positions = {},
 	}
 
-	if state.layout_choice == "simple" then
+	if state.layout_choice == "simple" or p.size == 2 then
 		-- A drill needs one powered tile. Compare spacing aligned to whole
 		-- drill columns with continuous coverage limited by copper reach.
 		local size, width = m.size, cov.full_miner_width

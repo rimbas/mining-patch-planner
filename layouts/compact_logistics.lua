@@ -1,5 +1,5 @@
 local super_compact = require("layouts.super_compact")
-local logistics =require("layouts.logistics")
+local logistics = require("layouts.logistics")
 
 ---@class CompactLogisticsLayout: SuperCompactLayout
 local layout = table.deepcopy(super_compact)
@@ -9,6 +9,7 @@ layout.translation = {"", "[entity=passive-provider-chest] ", {"mpp.settings_lay
 
 layout.restrictions.lamp_available = false
 layout.restrictions.belt_available = false
+layout.restrictions.uses_underground_belts = false
 layout.restrictions.logistics_available = true
 layout.restrictions.lane_filling_info_available = false
 layout.restrictions.belt_merging_available = false
