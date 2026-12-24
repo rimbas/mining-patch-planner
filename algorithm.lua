@@ -136,6 +136,8 @@ local function create_state(event)
 	state.surface = event.surface
 	state.is_space = compatibility.is_space(event.surface.index)
 	state.player = game.get_player(event.player_index)
+	state.lamp_color = state.player.mod_settings["mpp-lamp-color"].value
+	state.module_limit = state.player.mod_settings["mpp-module-limit"].value
 
 	-- fill in player option properties
 	local player_choices = player_data.choices
@@ -305,6 +307,13 @@ function algorithm.on_player_selected_area(event)
 		if homogenous_selection then
 			state.ore_filtering_selected = current_resource
 		else
+			local preferred = player.mod_settings["mpp-preferred-ore"].value
+			for i, resource in ipairs(resource_counts) do
+				if resource.name == preferred then
+					resource_counts[1], resource_counts[i] = resource, resource_counts[1]
+					break
+				end
+			end
 			state.ore_filtering_selected = resource_counts[1].name
 		end
 	end

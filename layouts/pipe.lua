@@ -16,7 +16,7 @@ layout.name = "pipe"
 layout.translation = {"", "[entity=pipe] ", {"mpp.settings_layout_choice_pipe"}}
 
 layout.restrictions.pole_zero_gap = false
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 
 layout.belt_merging_strategies.side_merging_front = false
 layout.belt_merging_strategies.side_merging_back = false
@@ -32,6 +32,10 @@ function layout:validate(state)
 	if state.pipe_choice == "none" then
 		return false, {"mpp.msg_err_no_pipe_choice"}
 	end
+	if mpp_util.pole_struct(state.pole_choice, state.pole_quality_choice).size == 2
+		and not mpp_util.miner_struct(state.miner_choice).supports_fluids then
+		return false, {"mpp.msg_err_side_pipe_required"}
+	end
 	return true
 end
 
@@ -39,7 +43,12 @@ end
 ---@param state CompactState
 function layout:initialize(state)
 	simple.initialize(self, state)
-	state.pole_gap = 1
+	if state.pole.size == 2 then
+		-- Reserve the rear corridor for poles and feed the drills from the sides.
+		state.force_pipe_placement_choice = true
+	else
+		state.pole_gap = 1
+	end
 end
 
 layout._apply_belt_merge_strategy = compact._apply_belt_merge_strategy
@@ -52,6 +61,9 @@ layout.prepare_belt_layout = compact.prepare_belt_layout
 ---@param self PipeLayout
 ---@param state SimpleState
 function layout:prepare_pipe_layout(state)
+	if state.pole.size == 2 then
+		return simple.prepare_pipe_layout(self, state)
+	end
 	local G, M = state.grid, state.miner
 	state.place_pipes = true
 	

@@ -282,8 +282,21 @@ do
 	end
 end
 
+-- Lamp ghosts do not retain LuaEntity.color. Carry the color through construction.
+local function color_lamp(event)
+	local color = event.tags and event.tags.mpp_lamp_color
+	if color and event.entity.valid and event.entity.type == "lamp" then
+		event.entity.color = color
+	end
+end
+
+for _, id in ipairs{defines.events.on_robot_built_entity, defines.events.script_raised_revive, defines.events.on_space_platform_built_entity} do
+	script.on_event(id, color_lamp, {{filter="type", type="lamp"}})
+end
+
 script.on_event(defines.events.on_built_entity, function(event)
 	local ent = event.entity
+	if ent.type == "lamp" then return color_lamp(event) end
 	local tags = ent.tags
 	if tags == nil or tags.mpp_belt_planner == nil then return end
 	
@@ -300,7 +313,7 @@ script.on_event(defines.events.on_built_entity, function(event)
 	local belt_planner_stack = storage.players[event.player_index].belt_planner_stack
 	
 	if #belt_planner_stack == 0 then
-		game.get_player(event.player_index).print({"mpp.msg_belt_planner_err_no_previous_state"})
+		game.get_player(event.player_index).print({"mpp.msg_belt_planner_err_previous_state"})
 		return
 	end
 	
@@ -348,7 +361,7 @@ script.on_event(defines.events.on_built_entity, function(event)
 	table.insert(storage.immediate_tasks, beltinator_state)
 	script.on_event(defines.events.on_tick, task_runner_handler)
 	
-end, {{filter = "ghost_type", type = "transport-belt"}})
+end, {{filter = "ghost_type", type = "transport-belt"}, {filter="type", type="lamp"}})
 
 ---@param player_data PlayerData
 ---@param direction DirectionString

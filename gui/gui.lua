@@ -1,3 +1,5 @@
+local options = require("gui.options")
+local conf = require("configuration")
 local algorithm = require("algorithm")
 local mpp_util = require("mpp.mpp_util")
 local enums = require("mpp.enums")
@@ -415,6 +417,22 @@ local function create_blueprint_entry(player_data, table_root, blueprint_item, c
 end
 
 ---@param player LuaPlayer
+---@param body LuaGuiElement
+local function resize_panel(player, body)
+	body.style.maximal_height = math.max(100, math.floor(player.display_resolution.height / player.display_scale) - 140)
+end
+
+script.on_event({
+	defines.events.on_player_display_resolution_changed,
+	defines.events.on_player_display_scale_changed,
+	defines.events.on_player_display_density_scale_changed,
+}, function(event)
+	local player = game.get_player(event.player_index)
+	local frame = player.gui.screen.mpp_settings_frame
+	if frame and frame.mpp_settings_scroll then resize_panel(player, frame.mpp_settings_scroll) end
+end)
+
+---@param player LuaPlayer
 function gui.create_interface(player)
 	---@type LuaGuiElement
 	local frame = player.gui.screen.add{type="frame", name="mpp_settings_frame", direction="vertical"}
@@ -456,8 +474,14 @@ function gui.create_interface(player)
 		enabled=helper_undo_available(player_data),
 	}
 
+	local body = frame.add{
+		type="scroll-pane", name="mpp_settings_scroll",
+		horizontal_scroll_policy="never", vertical_scroll_policy="auto",
+	}
+	resize_panel(player, body)
+
 	do -- layout selection
-		local table_root, section = create_setting_section(player_data, frame, "layout", {column_count=2})
+		local table_root, section = create_setting_section(player_data, body, "layout", {column_count=2})
 
 		local choices = List()
 		local index = 0
@@ -490,7 +514,7 @@ function gui.create_interface(player)
 	end
 
 	do -- Direction selection
-		local table_root, section = create_setting_section(player_data, frame, "direction")
+		local table_root, section = create_setting_section(player_data, body, "direction")
 		section.section_label.caption = {"", section.section_label.caption, " [img=info]"}
 		section.section_label.tooltip = mpp_util.wrap_tooltip{"mpp.label_rotate_keybind_tip"}
 		create_setting_selector(player_data, table_root, "mpp_action", "direction", {
@@ -502,34 +526,34 @@ function gui.create_interface(player)
 	end
 
 	do -- Miner selection
-		local table_root, section = create_setting_section(player_data, frame, "miner")
+		local table_root, section = create_setting_section(player_data, body, "miner")
 		local quality_root = append_quality_table(player_data, section, "miner_quality", {column_count=10})
 	end
 
 	do -- Belt selection
-		local table_root, section = create_setting_section(player_data, frame, "belt")
+		local table_root, section = create_setting_section(player_data, body, "belt")
 		local quality_root = append_quality_table(player_data, section, "belt_quality", {column_count=10})
 	end
 
 	do -- Space belt selection
-		local table_root, section = create_setting_section(player_data, frame, "space_belt")
+		local table_root, section = create_setting_section(player_data, body, "space_belt")
 		local quality_root = append_quality_table(player_data, section, "space_belt_quality", {column_count=10})
 	end
 
 	do -- Logistics selection
-		local table_root, section = create_setting_section(player_data, frame, "logistics")
+		local table_root, section = create_setting_section(player_data, body, "logistics")
 		local quality_root = append_quality_table(player_data, section, "logistics_quality", {column_count=10})
 	end
 
 	do -- Electric pole selection
-		local table_root, section = create_setting_section(player_data, frame, "pole")
+		local table_root, section = create_setting_section(player_data, body, "pole")
 		local quality_root = append_quality_table(player_data, section, "pole_quality", {column_count=10})
 	end
 
 	do -- Blueprint settings
 		---@type LuaGuiElement, LuaGuiElement
-		--local table_root, section = create_setting_section(player_data, frame, "blueprints")
-		local section = frame.add{type="flow", direction="vertical"}
+		--local table_root, section = create_setting_section(player_data, body, "blueprints")
+		local section = body.add{type="flow", direction="vertical"}
 		player_data.gui.section["blueprints"] = section
 		section.add{type="label", style="subheader_caption_label", caption={"mpp.settings_blueprints_label"}}
 
@@ -562,11 +586,20 @@ function gui.create_interface(player)
 	end
 
 	do -- Misc selection
-		local table_root, section = create_setting_section(player_data, frame, "misc")
+		local table_root, section = create_setting_section(player_data, body, "misc")
+		options.create(section)
 	end
 
 	do -- Debugging rendering options
-		local table_root, section = create_setting_section(player_data, frame, "debugging")
+		local table_root, section = create_setting_section(player_data, body, "debugging")
+	end
+
+	local defaults = body.add{type="flow", direction="horizontal"}
+	for _, action in ipairs{"save", "clear"} do
+		defaults.add{
+			type="button", caption={"mpp-defaults."..action},
+			tooltip={"mpp-defaults."..action.."-tip"}, tags={mpp_defaults=action},
+		}
 	end
 end
 
@@ -976,7 +1009,7 @@ local function update_pole_selection(player_data)
 			filterable=true,
 			disabled=is_restricted,
 		}
-		if pole_proto.name == choices.pole_choice then existing_choice_is_valid = true end
+		if not is_restricted and pole_proto.name == choices.pole_choice then existing_choice_is_valid = true end
 
 		::skip_pole::
 	end
@@ -1068,7 +1101,7 @@ local function update_misc_selection(player)
 				name = existing_choice,
 				quality = existing_quality_choice,
 			}
-			local mult = drill_proto.module_inventory_size
+			local mult = common.module_count{miner=drill_proto, module_limit=player.mod_settings["mpp-module-limit"].value}
 			-- tooltip = List{"", {"item-name."..elem_value.name}, "\n", {"mpp.label_right_click_to_clear"}}
 			tooltip = List{"", mpp_util.entity_name_with_quality(module_proto.localised_name, existing_quality_choice) --[[@as any]]}
 			tooltip:append("\n", {"mpp.label_right_click_to_clear"})
@@ -1228,7 +1261,8 @@ local function update_misc_selection(player)
 	end
 
 	local misc_section = player_data.gui.section["misc"]
-	misc_section.visible = #values > 0
+	misc_section.visible = true
+	options.sync(player)
 
 	local table_root = player_data.gui.tables["misc"]
 	create_setting_selector(player_data, table_root, "mpp_toggle", "misc", values)
@@ -1409,6 +1443,7 @@ end
 
 ---@param player LuaPlayer
 function gui.show_interface(player)
+	conf.apply_defaults(player, layouts)
 	---@type LuaGuiElement
 	local frame = player.gui.screen["mpp_settings_frame"]
 	local player_data = storage.players[player.index]
@@ -1453,7 +1488,9 @@ local function on_gui_click(event)
 	---@type PlayerData
 	local player_data = storage.players[event.player_index]
 	local evt_ele_tags = event.element.tags
-	if evt_ele_tags["mpp_advanced_settings"] then
+	if evt_ele_tags.mpp_defaults then
+		conf.save_defaults(player, evt_ele_tags.mpp_defaults == "clear")
+	elseif evt_ele_tags["mpp_advanced_settings"] then
 		abort_blueprint_mode(player)
 
 		if debugadapter and event.alt then
@@ -1648,6 +1685,7 @@ script.on_event(defines.events.on_gui_click, on_gui_click)
 
 ---@param event EventDataGuiSelectionStateChanged
 local function on_gui_selection_state_changed(event)
+	if event.element.tags.mpp_option then return options.changed(event) end
 	local player = game.get_player(event.player_index) --[[@as LuaPlayer]]
 	local element = event.element
 	local evt_ele_tags = element.tags

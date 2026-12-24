@@ -1,4 +1,34 @@
+require("prototypes.protection-settings")
+require("prototypes.planner-defaults")
+require("prototypes.circuit-settings")
+require("prototypes.balancer-settings")
 data:extend{
+	{
+		type="bool-setting",
+		name="mpp-double-ended",
+		setting_type="runtime-per-user",
+		default_value=false,
+	},
+	{
+		type="color-setting",
+		name="mpp-lamp-color",
+		setting_type="runtime-per-user",
+		default_value={r=1,g=1,b=1,a=1},
+	},
+	{
+		type="string-setting",
+		name="mpp-preferred-ore",
+		setting_type="runtime-per-user",
+		default_value="automatic",
+		allowed_values={"automatic","iron-ore","copper-ore","coal","stone","uranium-ore"},
+	},
+	{
+		type="int-setting",
+		name="mpp-module-limit",
+		setting_type="runtime-per-user",
+		minimum_value=0,
+		default_value=0,
+	},
 	{
 		type="double-setting",
 		name="mpp-performance-scaling",

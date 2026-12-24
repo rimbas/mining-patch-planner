@@ -3,6 +3,8 @@ local common   = require("layouts.common")
 local renderer = require("mpp.render_util")
 local drawing  = require("mpp.drawing")
 local pole_grid_mt = require("mpp.pole_grid_mt")
+local thin_poles = require("mpp.thin_poles")
+local place_sparse_poles = require("mpp.sparse_poles")
 
 local floor, ceil = math.floor, math.ceil
 local min, max, mina, maxa = math.min, math.max, math.mina, math.maxa
@@ -20,7 +22,7 @@ layout.translation = {"", "[entity=transport-belt] ", {"mpp.settings_layout_choi
 layout.restrictions.miner_size = {1, 10e3}
 layout.restrictions.miner_radius = {1, 10e3}
 layout.restrictions.pole_omittable = true
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 layout.restrictions.pole_length = {7.5, 10e3}
 layout.restrictions.pole_supply_area = {2.5, 10e3}
 layout.restrictions.pole_zero_gap = false
@@ -249,6 +251,11 @@ end
 ---@param self SparseLayout
 ---@param state SimpleState
 function layout:prepare_pole_layout(state)
+	if state.pole.place ~= false and (state.pole.size == 2 or state.miner.name == "electric-mining-drill" or state.miner.name == "big-mining-drill") then
+		place_sparse_poles(state)
+		thin_poles(state)
+		return "prepare_belt_layout"
+	end
 	local next_step ="prepare_belt_layout"
 	
 	local C, M, G, P, A = state.coords, state.miner, state.grid, state.pole, state.best_attempt
@@ -482,11 +489,25 @@ function layout:prepare_belt_layout(state)
 		end
 	end
 	
+	-- A side merge can extend a target belt onto an existing outlet tile.
+	-- Keep the first specification, matching Factorio's placement order.
+	if state.belt_merge_choice then
+		local seen, unique = {}, {}
+		for _, belt in ipairs(builder_belts) do
+			local key = belt.grid_x .. "/" .. belt.grid_y
+			if not seen[key] then
+				seen[key] = true
+				unique[#unique+1] = belt
+			end
+		end
+		builder_belts = unique
+	end
 	state.builder_belts = builder_belts
 	common.commit_built_tiles_to_grid(G, builder_belts, "belt")
 	
 	if (
 		self.do_power_pole_joiners
+		and state.power_grid and P.size == 1
 		and state.pole_choice ~= "none"
 		and state.pole_choice ~= "zero_gap"
 		and M.size * 2 + 1 >= floor(P.wire)

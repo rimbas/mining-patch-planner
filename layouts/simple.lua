@@ -1,4 +1,9 @@
+local connect_nearest = require("mpp.connect_nearest")
 local common = require("layouts.common")
+local drill_circuits = require("mpp.drill_circuits")
+local double_ended = require("mpp.double_ended")
+local output_balancer = require("mpp.output_balancer")
+local protection = require("mpp.protection")
 local base = require("layouts.base")
 local grid_mt = require("mpp.grid_mt")
 local pole_grid_mt = require("mpp.pole_grid_mt")
@@ -19,6 +24,8 @@ local EAST, NORTH, SOUTH, WEST = mpp_util.directions()
 local layout = table.deepcopy(base)
 
 ---@class SimpleState : State
+---@field protect_buildings? boolean
+---@field protection_warning? boolean
 ---@field debug_dump boolean
 ---@field saved_attempts PlacementAttempt[] -- for debugging, exporting state data
 ---@field first_pass any
@@ -57,7 +64,7 @@ layout.restrictions.miner_size = {0, 10e3}
 layout.restrictions.miner_radius = {0, 10e3}
 layout.restrictions.pole_zero_gap = true
 layout.restrictions.pole_omittable = true
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 layout.restrictions.pole_length = {5, 10e3}
 layout.restrictions.pole_supply_area = {2.5, 10e3}
 layout.restrictions.lamp_available = true
@@ -135,6 +142,10 @@ end
 ---@param self SimpleLayout
 ---@param state SimpleState
 function layout:start(state)
+	if state.layout_choice == "simple" and state.player.mod_settings["mpp-protect-buildings"].value then
+		state.protect_buildings = true
+		return "initialize_grid"
+	end
 	return "deconstruct_previous_ghosts"
 end
 
@@ -221,6 +232,7 @@ function layout:preprocess_grid(state)
 	}
 	local conv = coord_convert[state.direction_choice]
 	local gx, gy = state.coords.ix1 - 1, state.coords.iy1 - 1
+	if state.protect_buildings then protection.scan(state, tile_area) end
 	if state.avoid_water_choice then
 		local avoid_tiles = state.surface.find_tiles_filtered{area=tile_area, collision_mask="water_tile"}
 
@@ -521,7 +533,8 @@ function layout:_placement_attempt(state, attempt)
 				column = column_index,
 				direction = row_index % 2 == 1 and SOUTH or NORTH,
 			}
-			if tile.forbidden then
+			local output = state.protect_buildings and M.output_rotated[miner.direction]
+			if tile.forbidden or (output and protection.blocked(grid, x+output.x, y+output.y)) then
 				-- no op
 			elseif tile.neighbors_outer > 0 and heuristic(tile) then
 				miners[#miners+1] = miner
@@ -1059,7 +1072,7 @@ function layout:prepare_pole_layout(state)
 	local builder_power_poles = {}
 	state.builder_power_poles = builder_power_poles
 
-	if state.pole_gap == 0 then return next_step end
+	if state.pole_gap == 0 or state.miner_max_column == 0 or state.miner_lane_count == 0 then return next_step end
 
 	local coverage = mpp_util.calculate_pole_coverage_simple(state, state.miner_max_column, state.miner_lane_count)
 
@@ -1080,10 +1093,13 @@ function layout:prepare_pole_layout(state)
 	--local y = attempt.sy + m.size + (m.size + pole_gap) * (i-1)
 
 	local iy = 1
-	for y = attempt.sy + coverage.lane_start - 1, C.th + M.size, coverage.lane_step do
+	local last_y = coverage.last_y or C.th + M.size
+	local last_x = coverage.last_x or attempt.sx + coverage.full_miner_width + 1
+	for y = attempt.sy + coverage.lane_start - 1, last_y, coverage.lane_step do
 		local ix, pole_lane = 1, {}
 		pole_lanes[#pole_lanes+1] = pole_lane
-		for x = attempt.sx + coverage.pole_start, attempt.sx + coverage.full_miner_width + 1, coverage.pole_step do
+		for col = attempt.sx + coverage.pole_start, last_x, coverage.pole_step do
+			local x = col == last_x and coverage.last_column or col
 			local no_light = coverage.lamp_alter and ix % 2 == 0 or nil
 			local has_consumers = G:needs_power(x, y, P)
 
@@ -1131,12 +1147,13 @@ function layout:prepare_pole_layout(state)
 			name=state.pole_choice,
 			quality=state.pole_quality_choice,
 			thing="pole",
-			grid_x = pole.grid_x,
-			grid_y = pole.grid_y,
+			grid_x = pole.grid_x + (P.size-1)/2,
+			grid_y = pole.grid_y + (P.size-1)/2,
+			radius = P.size/2,
 			no_light = pole.no_light,
 			ix = pole.ix, iy = pole.iy,
 		}
-		G:build_thing_simple(pole.grid_x, pole.grid_y, "pole")
+		G:build_thing(pole.grid_x, pole.grid_y, "pole", P.size-1)
 	end
 
 	return next_step
@@ -1343,7 +1360,10 @@ function layout:prepare_belt_layout(state)
 
 	local belt_env, builder_belts, deconstruct_spec = common.create_belt_building_environment(state)
 	
-	if state.belt_merge_choice and belt_count > 1 then
+	state.double_ended = state.layout_choice == "simple" and state.player.mod_settings["mpp-double-ended"].value
+	if state.double_ended then
+		double_ended(state, belt_env)
+	elseif state.belt_merge_choice and belt_count > 1 then
 		for i = 1, belt_count - 1 do
 			self:_apply_belt_merge_strategy(state, belts[i],  belts[i+1], SOUTH)
 		end
@@ -1376,6 +1396,7 @@ function layout:prepare_belt_layout(state)
 		end
 	end
 	
+	if state.protect_buildings then builder_belts = protection.bridge(state, builder_belts) end
 	state.builder_belts = builder_belts
 	common.commit_built_tiles_to_grid(G, builder_belts, "belt")
 
@@ -1383,6 +1404,7 @@ function layout:prepare_belt_layout(state)
 		self.do_power_pole_joiners
 		and state.pole_choice ~= "none"
 		and state.pole_choice ~= "zero_gap"
+		and P.size == 1
 		and M.size * 2 + 1 >= floor(P.wire)
 		and M.size < (P.wire - 1) * 2
 		and state.power_grid:get_y_gap() < P.wire * 2
@@ -1711,8 +1733,8 @@ function layout:prepare_lamp_layout(state)
 
 	for _, pole in ipairs(state.builder_power_poles) do
 		---@cast pole PowerPoleGhostSpecification
-		local tile1 = G:get_tile(pole.grid_x+sx, pole.grid_y+sy)
-		local tile2 = G:get_tile(pole.grid_x-sx, pole.grid_y+sy)
+		local tile1 = G:get_tile(floor(pole.grid_x)+sx, floor(pole.grid_y)+sy)
+		local tile2 = G:get_tile(ceil(pole.grid_x)-sx, floor(pole.grid_y)+sy)
 		if not pole.no_light and (tile1 and not tile1.built_thing) then
 			lamps[#lamps+1] = {
 				name="small-lamp",
@@ -1748,13 +1770,29 @@ end
 ---@param self SimpleLayout
 ---@param state SimpleState
 function layout:expensive_deconstruct(state)
+	local budget = max(64, floor(512 * state.performance_scaling))
+	if not state.output_planned then
+		output_balancer.plan(state)
+		state.output_planned = true
+	end
+	if state.output_plan and not output_balancer.validate(state,budget) then return true end
+	if state.protect_buildings then return "placement_miners" end
 	local c, DIR = state.coords, state.direction_choice
 	local player, surface = state.player, state.surface
 
 	local deconstructor = storage.script_inventory[state.deconstruction_choice and 2 or 1]
 
-	for _, t in pairs(self:_get_deconstruction_objects(state)) do
-		for _, object in ipairs(t) do
+	local groups = self:_get_deconstruction_objects(state)
+	for index, t in pairs(groups) do
+		local start = state.deconstructed and state.deconstructed[index] or 1
+		for i=start,#t do
+			if state.layout_choice == "simple" and budget <= 0 then
+				state.deconstructed = state.deconstructed or {}
+				state.deconstructed[index] = i
+				return true
+			end
+			budget = budget-1
+			local object = t[i]
 			---@cast object GhostSpecification
 			local extent_w = object.extent_w or object.radius or 0.5
 			local extent_h = object.extent_h or extent_w
@@ -1788,6 +1826,8 @@ function layout:expensive_deconstruct(state)
 				right_bottom={x2,y2},
 			} --]]
 		end
+		state.deconstructed = state.deconstructed or {}
+		state.deconstructed[index] = #t+1
 	end
 
 	return "placement_miners"
@@ -1800,7 +1840,7 @@ function layout:placement_miners(state)
 	local create_entity = builder.create_entity_builder(state)
 	local M = state.miner
 
-	local module_inv_size = state.miner.module_inventory_size --[[@as uint]]
+	local module_inv_size = common.module_count(state)
 	local grid = state.grid
 
 	for i, miner in ipairs(state.best_attempt.miners) do
@@ -1817,7 +1857,7 @@ function layout:placement_miners(state)
 			direction = mpp_util.clamped_rotation(defines.direction[direction], M.rotation_bump),
 		}
 
-		if state.module_choice ~= "none" and M.module_inventory_size > 0 then
+		if state.module_choice ~= "none" and module_inv_size > 0 and ghost then
 			local item_plan = {}
 			for j = 1, module_inv_size do
 				item_plan[j] = {
@@ -1834,6 +1874,7 @@ function layout:placement_miners(state)
 		end
 	end
 
+	drill_circuits.connect(state)
 	return "placement_pipes"
 end
 
@@ -1859,10 +1900,21 @@ end
 function layout:placement_belts(state)
 	local create_entity = builder.create_entity_builder(state)
 
-	for _, belt in ipairs(state.builder_belts or {}) do
-		create_entity(belt)
+	local belts = state.builder_belts or {}
+	local start = state.belt_cursor or 1
+	local stop = min(#belts, start + max(32, floor(256*state.performance_scaling)) - 1)
+	for i=start,stop do
+		local belt = belts[i]
+		local ghost = create_entity(belt)
+		if ghost and ghost.valid and belt.output_priority then
+			ghost.splitter_output_priority = belt.output_priority
+		end
 	end
 
+	if stop < #belts then
+		state.belt_cursor = stop+1
+		return true
+	end
 	return "placement_poles"
 end
 
@@ -1875,11 +1927,16 @@ function layout:placement_poles(state)
 
 	local create_entity = builder.create_entity_builder(state)
 
-	for  _, pole in ipairs(state.builder_power_poles or {}) do
+	-- Long automatic wire connections can leave separate networks in a dense grid.
+	local nodes = {}
+	for _, pole in ipairs(state.builder_power_poles or {}) do
 		local ghost = create_entity(pole)
-		--ghost.disconnect_neighbour()
-		--pole.ghost = ghost
+		if ghost and ghost.valid then
+			local wire = ghost.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+			nodes[#nodes+1] = {x=pole.grid_x, y=pole.grid_y, wire=wire}
+		end
 	end
+	connect_nearest(nodes, state.pole.wire)
 
 	return next_step
 end
@@ -1895,7 +1952,11 @@ function layout:placement_lamps(state)
 	local create_entity = builder.create_entity_builder(state)
 
 	for _, lamp in ipairs(state.builder_lamps) do
-		create_entity(lamp)
+		local ghost = create_entity(lamp)
+		local color = state.lamp_color
+		if ghost and ghost.valid and color and (color.r < 1 or color.g < 1 or color.b < 1) then
+			ghost.tags = {mpp_lamp_color=color}
+		end
 	end
 
 	return next_step
@@ -2007,13 +2068,15 @@ function layout:finish(state)
 		end
 	end
 
+	state.belts = state.dual_outputs or state.belts
 	common.display_lane_filling(state)
+	state.belts = state.balanced_outputs or state.belts
 
 	if mpp_util.get_dump_state(state.player.index) then
 		common.save_state_to_file(state, "json")
 	end
 	
-	if state.belt_planner_choice then
+	if state.belt_planner_choice and not state.double_ended then
 		belt_planner.clear_belt_planner_stack(storage.players[state.player.index])
 		common.give_belt_blueprint(state)
 	end

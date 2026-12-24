@@ -64,6 +64,7 @@ local need_electricity = {
 ---@field built_thing GridBuilding Is tile occupied by a building entity
 ---@field consumed boolean Is a miner consuming this tile
 ---@field avoid boolean? Should building on the tile be avoided
+---@field protected boolean? Existing structure or entity ghost
 ---@field forbidden boolean? Is the tile in range of mixed resource
 ---@field convolve_outer number Separable convolution calculation
 ---@field convolve_inner number Separable convolution calculation
@@ -469,8 +470,8 @@ function grid_mt:needs_power(mx, my, pole)
 	if type(pole) == "table" then
 		local size = pole.size
 		local extent = ceil((pole.supply_width-size) / 2)
-		nx1, nx2 = mx - extent, mx + extent
-		ny1, ny2 = my - extent, my + extent
+		nx1, nx2 = mx - extent, mx + extent + size - 1
+		ny1, ny2 = my - extent, my + extent + size - 1
 	else
 		nx1, nx2 = mx, mx+pole-1
 		ny1, ny2 = my, my+pole-1

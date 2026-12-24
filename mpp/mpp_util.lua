@@ -838,7 +838,48 @@ function mpp_util.calculate_pole_coverage_simple(state, miner_count, lane_count)
 		bad_positions = {},
 	}
 
-	-- Shift subtract
+	if state.layout_choice == "simple" or p.size == 2 then
+		-- A drill needs one powered tile. Compare spacing aligned to whole
+		-- drill columns with continuous coverage limited by copper reach.
+		local size, width = m.size, cov.full_miner_width
+		local reach = floor((p.supply_width-p.size)/2)
+		local span = min(p.size + 2*reach, floor(p.wire))
+		local group = min(floor(p.wire/size), 2 + floor((p.size+2*reach-2)/size))
+		-- Short wires need an extra pole at the belt end to join adjacent rows.
+		local margin = p.wire < 2*size+1+p.size and 0 or size-1
+		local columns = max(1, ceil((width-2*margin)/span))
+		local step = max(1, ceil((width-span)/(max(1,columns-1))))
+		if group > 0 and ceil(miner_count/group) <= columns then
+			columns = ceil(miner_count/group)
+			step = group*size
+			cov.pole_start = floor((min(miner_count,group)*size-p.size)/2)
+			if columns > 1 then
+				-- Shift the final, incomplete group inside the drill field.
+				cov.last_column = state.best_attempt.sx + width - ceil((group*size+p.size)/2)
+			end
+		else
+			step = min(span,step)
+			cov.pole_start = max(0, floor((width-(columns-1)*step-p.size)/2))
+		end
+		cov.pole_step = step
+		cov.last_x = state.best_attempt.sx + cov.pole_start + (columns-1)*step
+
+		-- Count the drill rows reached on either side of a pole gap.
+		local period = 2*size + 1 + p.size
+		local rows = 2*floor(reach/period)
+		local remainder = reach % period
+		if remainder >= 1 then rows = rows+1 end
+		if remainder >= size+2 then rows = rows+1 end
+		local stride = max(1,min(rows,floor(p.wire/period)))
+		local first = min(floor(rows/2),floor(lane_count/2))
+		local intervals = max(0,ceil((lane_count-rows-2*first)/(2*stride)))
+		first = max(0,min(first, floor(lane_count/2)-intervals*stride))
+		cov.lane_start = first*period + 1 - p.size
+		cov.lane_step = stride*period
+		cov.last_y = state.best_attempt.sy - p.size + (first+intervals*stride)*period
+		return cov
+	end
+
 	local covered_miners = ceil(p.supply_width / m.size)
 	local miner_step = covered_miners * m.size
 

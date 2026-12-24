@@ -8,6 +8,7 @@ local conf = {}
 ---| false not hidden
 
 ---@class PlayerData
+---@field pending_defaults boolean?
 ---@field quality_pickers boolean Show quality pickers
 ---@field advanced boolean Preserve in migrations
 ---@field blueprint_add_mode boolean Preserve in migrations
@@ -167,8 +168,60 @@ conf.default_config = {
 	}
 }
 
+-- Only copy primitive choices. Blueprint stacks and GUI references belong to one save.
+function conf.save_defaults(player, clear)
+	local data = storage.players[player.index]
+	local choices = clear and conf.default_config.choices or data.choices
+	local prefs = player.mod_settings
+	prefs["mpp-default-belt-planner"] = {value=choices.belt_planner_choice}
+	prefs["mpp-default-belt-merge"] = {value=choices.belt_merge_choice}
+	local saved = {advanced=data.advanced, quality_pickers=data.quality_pickers}
+	for key, default in pairs(conf.default_config.choices) do
+		if choices[key] ~= default and key ~= "debugging_choice" then
+			saved[key] = choices[key]
+		end
+	end
+	prefs["mpp-planner-defaults"] = {value=clear and "" or helpers.table_to_json(saved)}
+	player.print({clear and "mpp-defaults.cleared" or "mpp-defaults.saved"})
+end
+
+-- Wait until the first open so the joining player's settings are available.
+-- Existing saves have no pending flag and keep their current choices.
+function conf.apply_defaults(player, layouts)
+	local data = storage.players[player.index]
+	if not data.pending_defaults then return end
+	data.pending_defaults = nil
+	local prefs = player.mod_settings
+	local raw = prefs["mpp-planner-defaults"].value
+	local saved = raw ~= "" and helpers.json_to_table(raw) or {}
+	if type(saved) ~= "table" then saved = {} end
+	local choices = data.choices
+	for key, default in pairs(conf.default_config.choices) do
+		local value = saved[key]
+		if type(value) == type(default) then
+			local valid = type(value) == "boolean"
+			if key == "layout_choice" then
+				valid = value ~= "blueprints" and layouts[value] ~= nil
+			elseif key == "direction_choice" then
+				valid = value == "north" or value == "east" or value == "south" or value == "west"
+			elseif key:match("_quality_choice$") then
+				valid = prototypes.quality[value] and player.force.is_quality_unlocked(value)
+			elseif key == "module_choice" or key == "space_landfill_choice" then
+				valid = prototypes.item[value] ~= nil
+			elseif type(value) == "string" and key ~= "debugging_choice" then
+				valid = value == "none" or prototypes.entity[value] ~= nil
+			end
+			if valid then choices[key] = value end
+		end
+	end
+	choices.belt_planner_choice = prefs["mpp-default-belt-planner"].value
+	choices.belt_merge_choice = prefs["mpp-default-belt-merge"].value
+	data.advanced = saved.advanced == true
+	data.quality_pickers = script.feature_flags.quality and saved.quality_pickers == true
+end
+
 local function pass_same_type(old, new)
-	if old and type(old) == type(new) then
+	if type(old) == type(new) then
 		return old
 	end
 	return new
@@ -204,6 +257,7 @@ function conf.update_player_data(player_index)
 	local old_config = storage.players[player_index]
 	local new_config = table.deepcopy(conf.default_config) --[[@as PlayerData]]
 
+	new_config.pending_defaults = old_config.pending_defaults
 	new_config.quality_pickers = pass_same_type(old_config.quality_pickers, new_config.quality_pickers)
 	new_config.advanced = pass_same_type(old_config.advanced, new_config.advanced)
 	new_config.blueprint_add_mode = pass_same_type(old_config.blueprint_add_mode, new_config.blueprint_add_mode)
@@ -271,6 +325,7 @@ end
 function conf.initialize_global(player_index)
 	local old_data = storage.players[player_index]
 	local new_data = table.deepcopy(conf.default_config) --[[@as PlayerData]]
+	new_data.pending_defaults = not old_data
 	storage.players[player_index] = new_data
 	
 	for _, quality_name in pairs(conf.get_locked_qualities(game.get_player(player_index) --[[@as LuaPlayer]])) do
