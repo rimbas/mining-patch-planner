@@ -838,7 +838,18 @@ function mpp_util.calculate_pole_coverage_simple(state, miner_count, lane_count)
 		bad_positions = {},
 	}
 
-	-- Shift subtract
+	-- Big poles reach only one tile beyond their footprint at normal quality.
+	-- Each pole straddles two columns. Include the gap after the last even row.
+	if p.name == "big-electric-pole" then
+		cov.pole_start = m.size - 1 - miner_count % 2
+		cov.pole_step = 2 * m.size
+		cov.last_x = state.best_attempt.sx + cov.pole_start + (ceil(miner_count / 2)-1) * cov.pole_step
+		cov.lane_start = -1
+		cov.lane_step = 2 * m.size + 1 + p.size
+		cov.last_y = state.best_attempt.sy - 2 + floor(lane_count / 2) * cov.lane_step
+		return cov
+	end
+
 	-- A substation occupies both tiles of the gap between drill pairs.
 	-- Work in top-left tile coordinates until the ghost is created.
 	if p.size == 2 then

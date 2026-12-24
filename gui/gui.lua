@@ -1,3 +1,4 @@
+local options = require("gui.options")
 local conf = require("configuration")
 local algorithm = require("algorithm")
 local mpp_util = require("mpp.mpp_util")
@@ -586,6 +587,7 @@ function gui.create_interface(player)
 
 	do -- Misc selection
 		local table_root, section = create_setting_section(player_data, body, "misc")
+		options.create(section)
 	end
 
 	do -- Debugging rendering options
@@ -1259,7 +1261,8 @@ local function update_misc_selection(player)
 	end
 
 	local misc_section = player_data.gui.section["misc"]
-	misc_section.visible = #values > 0
+	misc_section.visible = true
+	options.sync(player)
 
 	local table_root = player_data.gui.tables["misc"]
 	create_setting_selector(player_data, table_root, "mpp_toggle", "misc", values)
@@ -1682,6 +1685,7 @@ script.on_event(defines.events.on_gui_click, on_gui_click)
 
 ---@param event EventDataGuiSelectionStateChanged
 local function on_gui_selection_state_changed(event)
+	if event.element.tags.mpp_option then return options.changed(event) end
 	local player = game.get_player(event.player_index) --[[@as LuaPlayer]]
 	local element = event.element
 	local evt_ele_tags = element.tags

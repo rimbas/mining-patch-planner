@@ -1,3 +1,4 @@
+local planner_options=require("gui.options")
 local tested = false
 script.on_nth_tick(11,function()
  if tested then return end
@@ -11,6 +12,26 @@ script.on_nth_tick(11,function()
  s.set_tiles(tiles,true,true,true)
  for _,v in pairs(s.find_entities_filtered{area={{-48,-48},{80,80}}}) do if v.valid then v.destroy() end end
  local choices=storage.players[1].choices
+ choices.pole_choice="big-electric-pole"
+ gui.show_interface(player)
+ assert(choices.pole_choice=="big-electric-pole","Big pole was filtered")
+ local options=planner_options
+ local controls=storage.players[1].gui.section.misc.mpp_options
+ local function change(element,property,value)
+    element[property]=value
+    options.changed{element=element,player_index=1}
+ end
+ change(controls["mpp-double-ended"],"state",true)
+ assert(not controls["mpp-output-count"].enabled)
+ change(controls["mpp-double-ended"],"state",false)
+ assert(controls["mpp-output-count"].enabled)
+ change(controls["mpp-output-count"],"text","77")
+ assert(player.mod_settings["mpp-output-count"].value==64)
+ change(controls["mpp-drill-circuit-wire"],"selected_index",3)
+ assert(player.mod_settings["mpp-drill-circuit-wire"].value=="green")
+ change(controls["mpp-lamp-color"].b,"text","0")
+ assert(player.mod_settings["mpp-lamp-color"].value.b==0)
+ gui.hide_interface(player)
  choices.pole_choice="substation"
  gui.show_interface(player)
  assert(choices.pole_choice=="substation","Substation was filtered")
@@ -120,6 +141,28 @@ script.on_nth_tick(11,function()
       if #miners>1 then assert(m.get_wire_connector(defines.wire_connector_id.circuit_red,false).connection_count>0) end
       assert(#m.insert_plan[1].items.in_inventory==2)
    end
+   if pole=="big-electric-pole" then
+      local built={}
+      local network
+      for _,g in ipairs(poles) do
+         assert(g.ghost_name==pole)
+         local _,real=g.revive{}
+         built[#built+1]=assert(real)
+      end
+      for _,g in ipairs(miners) do
+         local _,real=g.revive{}
+         built[#built+1]=assert(real)
+         network=network or real.electric_network_id
+         assert(network and real.electric_network_id==network,"Disconnected big pole "..serpent.line(real.position).." "..tostring(network).." "..tostring(real.electric_network_id))
+      end
+      for _,g in pairs(s.find_entities_filtered{ghost_type="lamp"}) do
+         local _,real=g.revive{raise_revive=true}
+         assert(real.electric_network_id==network,"Disconnected lamp")
+         assert(real.color.g==1 and real.color.r==0 and real.color.b==0)
+         real.destroy()
+      end
+      for _,real in ipairs(built) do real.destroy() end
+   end
    for _,g in pairs(s.find_entities_filtered{ghost_type="lamp"}) do
       local _,real=g.revive{raise_revive=true}
       assert(real.color.g==1 and real.color.r==0 and real.color.b==0)
@@ -128,6 +171,9 @@ script.on_nth_tick(11,function()
    for _,v in pairs(s.find_entities_filtered{type={"entity-ghost","resource"}}) do v.destroy() end
  end
  for _,d in ipairs{"north","east","south","west"} do
+   check(d,"electric-mining-drill",35,28,"big-electric-pole",true)
+   check(d,"big-mining-drill",39,44,"big-electric-pole",true)
+   check(d,"electric-mining-drill",8,8,"big-electric-pole",false)
    for _,count in ipairs{1,2,4,6} do
       check(d,"electric-mining-drill",35,28,"substation",false,nil,"simple",false,false,false,count)
    end
@@ -140,6 +186,8 @@ script.on_nth_tick(11,function()
    check(d,"electric-mining-drill",27,32,"substation",true,"legendary")
    check(d,"big-mining-drill",39,44,"substation",true,"normal","simple",true)
  end
+ check("east","electric-mining-drill",57,68,"big-electric-pole",false,"legendary")
+ check("south","electric-mining-drill",57,68,"big-electric-pole",false)
  check("north","electric-mining-drill",57,68,"substation",false)
  check("north","electric-mining-drill",8,8,"substation")
  check("north","electric-mining-drill",22,28,"medium-electric-pole")

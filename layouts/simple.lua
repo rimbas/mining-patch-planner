@@ -1,3 +1,4 @@
+local connect_nearest = require("mpp.connect_nearest")
 local common = require("layouts.common")
 local drill_circuits = require("mpp.drill_circuits")
 local double_ended = require("mpp.double_ended")
@@ -1901,11 +1902,16 @@ function layout:placement_poles(state)
 
 	local create_entity = builder.create_entity_builder(state)
 
-	for  _, pole in ipairs(state.builder_power_poles or {}) do
+	-- Long automatic wire connections can leave separate networks in a dense grid.
+	local nodes = state.pole_choice == "big-electric-pole" and {}
+	for _, pole in ipairs(state.builder_power_poles or {}) do
 		local ghost = create_entity(pole)
-		--ghost.disconnect_neighbour()
-		--pole.ghost = ghost
+		if nodes and ghost and ghost.valid then
+			local wire = ghost.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+			nodes[#nodes+1] = {x=pole.grid_x, y=pole.grid_y, wire=wire}
+		end
 	end
+	if nodes then connect_nearest(nodes, state.pole.wire) end
 
 	return next_step
 end

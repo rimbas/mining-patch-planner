@@ -322,10 +322,10 @@ end
 ---@param restrictions Restrictions
 function common.is_pole_restricted(pole, restrictions)
 	return false
-		or (pole.size == 2 and pole.name ~= "substation")
+		or (pole.size == 2 and pole.name ~= "substation" and pole.name ~= "big-electric-pole")
 		or pole.size < restrictions.pole_width[1]
 		or restrictions.pole_width[2] < pole.size
-		or pole.supply_area_distance < restrictions.pole_supply_area[1]
+		or pole.supply_area_distance < (pole.name == "big-electric-pole" and 2 or restrictions.pole_supply_area[1])
 		or restrictions.pole_supply_area[2] < pole.supply_area_distance
 		or pole.wire < restrictions.pole_length[1]
 		or restrictions.pole_length[2] < pole.wire
