@@ -5,12 +5,12 @@ script.on_nth_tick(11,function()
  tested=true
  local player=game.get_player(1)
  local s=game.create_surface("mpp-check")
- s.request_to_generate_chunks({0,0},3)
+ s.request_to_generate_chunks({0,0},4)
  s.force_generate_chunk_requests()
  local tiles={}
- for x=-48,80 do for y=-48,80 do tiles[#tiles+1]={name="grass-1",position={x,y}} end end
+ for x=-80,115 do for y=-80,115 do tiles[#tiles+1]={name="grass-1",position={x,y}} end end
  s.set_tiles(tiles,true,true,true)
- for _,v in pairs(s.find_entities_filtered{area={{-48,-48},{80,80}}}) do if v.valid then v.destroy() end end
+ for _,v in pairs(s.find_entities_filtered{area={{-80,-80},{115,115}}}) do if v.valid then v.destroy() end end
  local choices=storage.players[1].choices
  choices.pole_choice="big-electric-pole"
  gui.show_interface(player)
@@ -22,7 +22,7 @@ script.on_nth_tick(11,function()
     options.changed{element=element,player_index=1}
  end
  change(controls["mpp-double-ended"],"state",true)
- assert(not controls["mpp-output-count"].enabled)
+ assert(controls["mpp-output-count"].enabled and controls["mpp-output-balancer"].enabled)
  change(controls["mpp-double-ended"],"state",false)
  assert(controls["mpp-output-count"].enabled)
  change(controls["mpp-output-count"],"text","77")
@@ -61,6 +61,7 @@ script.on_nth_tick(11,function()
    choices.display_lane_filling_choice=true
    player.mod_settings["mpp-double-ended"]={value=dual or false}
    player.mod_settings["mpp-output-count"]={value=wanted or 0}
+   player.mod_settings["mpp-patch-reader"]={value=dual or false}
    choices.miner_choice=miner
    choices.direction_choice=dir
    choices.pole_choice=pole
@@ -91,25 +92,36 @@ script.on_nth_tick(11,function()
    end
    log("MPPTEST "..choices.layout_choice.." "..dir.." "..miner.." "..#miners.."/"..#state.builder_miners.." poles "..#poles.."/"..#state.builder_power_poles.." belts "..#state.belts.." splitters "..splitters.." lamps "..lamps)
    assert(#miners==#state.builder_miners and #miners>0 and #poles==#state.builder_power_poles and #poles>0)
-   if wanted then
+   if wanted and not dual then
       assert(#state.belts==wanted and state.belt_count==wanted,"Incorrect output count")
       for i,row in ipairs(state.belts) do
          assert(row.x_start==state.belts[1].x_start and row.y==state.belts[1].y+i-1,"Output spacing")
       end
    end
    if dual then
+      local readers=0
+      for _,m in ipairs(miners) do
+         local b=m.get_control_behavior()
+         if b and b.circuit_read_resources then
+            assert(b.resource_read_mode==defines.control_behavior.mining_drill.resource_read_mode.entire_patch)
+            readers=readers+1
+         end
+      end
+      assert(readers==1,"Patch reader count "..readers)
       local count,reverse=0,0
-      for _,row in ipairs(state.belts) do
+      for _,row in ipairs(state.dual_outputs) do
          count=count+#(row.lane1 or {})+#(row.lane2 or {})
          if row.reverse then reverse=reverse+1 end
          assert((row.x_start>row.x2)==row.reverse)
       end
-      assert(count==#miners and reverse>0 and splitters==0)
+      assert(count==#miners and reverse>0 and splitters>0)
+      assert(state.balanced_outputs and #state.belts==(wanted and wanted*2 or #state.dual_outputs))
+      assert(state.belts[#state.belts].reverse and not state.belts[1].reverse)
       local fwd,back=0,0
       for _,g in pairs(s.find_entities_filtered{ghost_type="transport-belt"}) do
          if g.direction==defines.direction[dir] then fwd=fwd+1
          elseif g.direction==(defines.direction[dir]+8)%16 then back=back+1
-         else error("Invalid output direction") end
+         end
       end
       assert(fwd>0 and back>0)
    end
@@ -141,11 +153,12 @@ script.on_nth_tick(11,function()
       if #miners>1 then assert(m.get_wire_connector(defines.wire_connector_id.circuit_red,false).connection_count>0) end
       assert(#m.insert_plan[1].items.in_inventory==2)
    end
-   if pole=="big-electric-pole" then
+   if pole=="big-electric-pole" or quality then
+      log("QPOLE "..pole.." "..(quality or "normal").." "..miner.." "..#poles)
       local built={}
       local network
       for _,g in ipairs(poles) do
-         assert(g.ghost_name==pole)
+         assert(g.ghost_name==pole and g.quality.name==(quality or "normal"))
          local _,real=g.revive{}
          built[#built+1]=assert(real)
       end
@@ -178,6 +191,7 @@ script.on_nth_tick(11,function()
       check(d,"electric-mining-drill",35,28,"substation",false,nil,"simple",false,false,false,count)
    end
    check(d,"electric-mining-drill",35,28,"substation",true,nil,"simple",true,false,true)
+   check(d,"electric-mining-drill",35,28,"substation",false,nil,"simple",false,false,true,5)
    check(d,"big-mining-drill",39,44,"substation",true,nil,"simple",true,false,true)
    check(d,"electric-mining-drill",35,28,"substation",false,nil,"simple",false,true)
    check(d,"big-mining-drill",50,46,"medium-electric-pole",false,nil,"super_compact")
@@ -185,6 +199,13 @@ script.on_nth_tick(11,function()
    check(d,"big-mining-drill",45,32,"substation")
    check(d,"electric-mining-drill",27,32,"substation",true,"legendary")
    check(d,"big-mining-drill",39,44,"substation",true,"normal","simple",true)
+ end
+ for _,pole in ipairs{"big-electric-pole","substation","medium-electric-pole","small-electric-pole"} do
+   for _,quality in ipairs{"normal","uncommon","rare","epic","legendary"} do
+     for _,miner in ipairs{"electric-mining-drill","big-mining-drill"} do
+       check("west",miner,42,38,pole,false,quality)
+     end
+   end
  end
  check("east","electric-mining-drill",57,68,"big-electric-pole",false,"legendary")
  check("south","electric-mining-drill",57,68,"big-electric-pole",false)

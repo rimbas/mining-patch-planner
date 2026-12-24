@@ -1098,7 +1098,8 @@ function layout:prepare_pole_layout(state)
 	for y = attempt.sy + coverage.lane_start - 1, last_y, coverage.lane_step do
 		local ix, pole_lane = 1, {}
 		pole_lanes[#pole_lanes+1] = pole_lane
-		for x = attempt.sx + coverage.pole_start, last_x, coverage.pole_step do
+		for col = attempt.sx + coverage.pole_start, last_x, coverage.pole_step do
+			local x = col == last_x and coverage.last_column or col
 			local no_light = coverage.lamp_alter and ix % 2 == 0 or nil
 			local has_consumers = G:needs_power(x, y, P)
 
@@ -1769,15 +1770,29 @@ end
 ---@param self SimpleLayout
 ---@param state SimpleState
 function layout:expensive_deconstruct(state)
-	if not state.double_ended then output_balancer.plan(state) end
+	local budget = max(64, floor(512 * state.performance_scaling))
+	if not state.output_planned then
+		output_balancer.plan(state)
+		state.output_planned = true
+	end
+	if state.output_plan and not output_balancer.validate(state,budget) then return true end
 	if state.protect_buildings then return "placement_miners" end
 	local c, DIR = state.coords, state.direction_choice
 	local player, surface = state.player, state.surface
 
 	local deconstructor = storage.script_inventory[state.deconstruction_choice and 2 or 1]
 
-	for _, t in pairs(self:_get_deconstruction_objects(state)) do
-		for _, object in ipairs(t) do
+	local groups = self:_get_deconstruction_objects(state)
+	for index, t in pairs(groups) do
+		local start = state.deconstructed and state.deconstructed[index] or 1
+		for i=start,#t do
+			if state.layout_choice == "simple" and budget <= 0 then
+				state.deconstructed = state.deconstructed or {}
+				state.deconstructed[index] = i
+				return true
+			end
+			budget = budget-1
+			local object = t[i]
 			---@cast object GhostSpecification
 			local extent_w = object.extent_w or object.radius or 0.5
 			local extent_h = object.extent_h or extent_w
@@ -1811,6 +1826,8 @@ function layout:expensive_deconstruct(state)
 				right_bottom={x2,y2},
 			} --]]
 		end
+		state.deconstructed = state.deconstructed or {}
+		state.deconstructed[index] = #t+1
 	end
 
 	return "placement_miners"
@@ -1883,13 +1900,21 @@ end
 function layout:placement_belts(state)
 	local create_entity = builder.create_entity_builder(state)
 
-	for _, belt in ipairs(state.builder_belts or {}) do
+	local belts = state.builder_belts or {}
+	local start = state.belt_cursor or 1
+	local stop = min(#belts, start + max(32, floor(256*state.performance_scaling)) - 1)
+	for i=start,stop do
+		local belt = belts[i]
 		local ghost = create_entity(belt)
 		if ghost and ghost.valid and belt.output_priority then
 			ghost.splitter_output_priority = belt.output_priority
 		end
 	end
 
+	if stop < #belts then
+		state.belt_cursor = stop+1
+		return true
+	end
 	return "placement_poles"
 end
 
@@ -1903,7 +1928,7 @@ function layout:placement_poles(state)
 	local create_entity = builder.create_entity_builder(state)
 
 	-- Long automatic wire connections can leave separate networks in a dense grid.
-	local nodes = state.pole_choice == "big-electric-pole" and {}
+	local nodes = state.layout_choice == "simple" and {}
 	for _, pole in ipairs(state.builder_power_poles or {}) do
 		local ghost = create_entity(pole)
 		if nodes and ghost and ghost.valid then

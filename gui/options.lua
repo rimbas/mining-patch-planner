@@ -22,7 +22,7 @@ function options.create(section)
 	local grid = section.add{type="table", name="mpp_options", column_count=2}
 	for _, key in ipairs{
 		"mpp-protect-buildings", "mpp-double-ended", "mpp-output-count", "mpp-output-balancer",
-		"mpp-module-limit", "mpp-drill-circuit-wire", "mpp-preferred-ore", lamp,
+		"mpp-module-limit", "mpp-drill-circuit-wire", "mpp-patch-reader", "mpp-preferred-ore", lamp,
 	} do
 		local tooltip = {"mod-setting-description."..key}
 		grid.add{type="label", caption={"mpp-options."..key}, tooltip=tooltip}
@@ -77,9 +77,9 @@ function options.sync(player, changed)
 	local simple = data.choices.layout_choice == "simple"
 	grid["mpp-protect-buildings"].enabled = simple
 	grid["mpp-double-ended"].enabled = simple
-	local outputs = simple and not settings["mpp-double-ended"].value
-	grid["mpp-output-count"].enabled = outputs
-	grid["mpp-output-balancer"].enabled = outputs
+	grid["mpp-output-count"].enabled = simple
+	grid["mpp-output-balancer"].enabled = simple
+	grid["mpp-patch-reader"].enabled = settings["mpp-drill-circuit-wire"].value ~= "off"
 end
 
 function options.changed(event)
@@ -105,7 +105,7 @@ function options.changed(event)
 		end
 	end
 	player.mod_settings[key] = {value=value}
-	if key == "mpp-double-ended" then options.sync(player, key) end
+	if key == "mpp-drill-circuit-wire" then options.sync(player, key) end
 end
 
 script.on_event({defines.events.on_gui_checked_state_changed, defines.events.on_gui_text_changed}, options.changed)

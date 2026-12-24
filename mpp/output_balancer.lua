@@ -1,3 +1,4 @@
+local wide = require("mpp.wide_balancer")
 local util = require("mpp.mpp_util")
 local count = require("mpp.output_count")
 local EAST, NORTH, SOUTH, WEST = util.directions()
@@ -66,23 +67,16 @@ local function bank(inputs, first, n, x, add, outputs)
 	end
 end
 
-function balancer.plan(state)
-	if state.layout_choice ~= "simple" or state.balanced_outputs then return false end
-	local options = settings.get_player_settings(state.player.index)
-	local balance = options["mpp-output-balancer"].value
-	local wanted = options["mpp-output-count"].value
-	if not balance and wanted == 0 then return false end
-
-	local inputs, start = {}, math.huge
-	for _, belt in ipairs(state.belts) do
-		if belt.is_output and belt.has_drills then
-			inputs[#inputs+1] = belt
-			start = math.min(start, belt.x_start)
-		end
-	end
-	if #inputs == 0 or (#inputs == 1 and wanted == 0) then return false end
+local function plan_side(state, inputs, reverse, balance, wanted, objects, all_outputs)
+	if #inputs == 0 then return true end
+	local start = math.huge
+	for _,belt in ipairs(inputs) do start = math.min(start, belt.x_start) end
 	local target = wanted > 0 and wanted or #inputs
 	balance = balance and target > 1
+	if balance and target > 64 then
+		state.player.print({"mpp.balancer-too-wide"})
+		return false
+	end
 	table.sort(inputs, function(a,b) return a.y < b.y end)
 
 	local splitter = state.belt_choice:gsub("transport%-belt$", "splitter")
@@ -95,22 +89,16 @@ function balancer.plan(state)
 		return false
 	end
 
-	local objects, outputs = {}, {}
-	local blocked = false
-	local c, dir = state.coords, state.direction_choice
+	local outputs = {}
 	local function add(x, y, direction, kind, output_priority)
+		if reverse then
+			x = -x
+			if direction == WEST then direction = EAST
+			elseif direction == EAST then direction = WEST end
+			if output_priority then output_priority = "left" end
+		end
 		local split = kind == "splitter"
 		local name = split and splitter or kind and underground or state.belt_choice
-		for row = math.floor(y), math.ceil(y) do
-			local tile = state.grid:get_tile(x, row)
-			if tile and tile.built_thing then blocked = true end
-		end
-		if not state.surface.can_place_entity{
-			name=name, force=state.player.force,
-			position=util.revert_world(c.gx, c.gy, dir, x, y, c.tw, c.th),
-			direction=util.bp_direction[dir][direction],
-			build_check_type=defines.build_check_type.blueprint_ghost,
-		} then blocked = true end
 		objects[#objects+1] = {
 			name=name, quality=state.belt_quality_choice, thing="belt",
 			grid_x=x, grid_y=y, direction=direction,
@@ -120,32 +108,83 @@ function balancer.plan(state)
 		}
 	end
 	if target ~= #inputs then
-		inputs,start = count.resize(inputs,target,start,balance,add)
+		inputs,start = count.resize(inputs,target,start,balance and target <= 4,add)
 	end
-	if balance then
-		local first = 1
-		while first <= #inputs do
-			local remaining = #inputs-first+1
-			local size = remaining == 5 and 3 or math.min(remaining, 4)
-			bank(inputs, first, size, start-7, add, outputs)
-			first = first + size
-		end
-		start = start-12
+	if balance and target > 4 then
+		outputs = wide.plan(inputs,start,add)
+	elseif balance then
+		bank(inputs, 1, target, start-7, add, outputs)
+	elseif wanted > 0 then
+		outputs = count.pack(inputs,start,add)
 	else
 		outputs = inputs
 	end
-	if wanted > 0 then
-		outputs = count.pack(outputs,start,add)
+	for _,belt in ipairs(outputs) do
+		all_outputs[#all_outputs+1] = {
+			is_output=true, index=#all_outputs+1, y=belt.y,
+			x_start=reverse and -belt.x_start or belt.x_start, reverse=reverse,
+		}
 	end
-	if blocked then
-		state.player.print({"mpp.balancer-blocked"})
-		return false
+	return true
+end
+
+function balancer.plan(state)
+	if state.layout_choice ~= "simple" or state.balanced_outputs then return false end
+	local options = settings.get_player_settings(state.player.index)
+	local balance = options["mpp-output-balancer"].value
+	local wanted = options["mpp-output-count"].value
+	if not balance and wanted == 0 then return false end
+	local front, back = {}, {}
+	for _, belt in ipairs(state.dual_outputs or state.belts) do
+		if belt.is_output and belt.has_drills then
+			if belt.reverse then
+				back[#back+1] = {x_start=-belt.x_start, y=belt.y}
+			else
+				front[#front+1] = belt
+			end
+		end
 	end
-	for _, object in ipairs(objects) do
+	-- Commit only when both sides fit, so blocked plans keep all original outputs.
+	local objects, outputs = {}, {}
+	if not plan_side(state,front,false,balance,wanted,objects,outputs)
+		or not plan_side(state,back,true,balance,wanted,objects,outputs) then return false end
+	state.output_plan = {objects=objects, outputs=outputs, cursor=1}
+	return true
+end
+
+-- Keep the design pending until the entire footprint passes validation.
+-- Large layouts can contain tens of thousands of belts.
+function balancer.validate(state, budget)
+	local pending = state.output_plan
+	local c, dir = state.coords, state.direction_choice
+	local stop = math.min(#pending.objects, pending.cursor+budget-1)
+	for i=pending.cursor,stop do
+		local obj = pending.objects[i]
+		local x,y = obj.grid_x,obj.grid_y
+		local blocked = false
+		for row=math.floor(y),math.ceil(y) do
+			local tile = state.grid:get_tile(x,row)
+			if tile and (tile.built_thing or tile.protected) then blocked = true end
+		end
+		if blocked or not state.surface.can_place_entity{
+			name=obj.name, force=state.player.force,
+			position=util.revert_world(c.gx, c.gy, dir, x, y, c.tw, c.th),
+			direction=util.bp_direction[dir][obj.direction],
+			build_check_type=defines.build_check_type.blueprint_ghost,
+		} then
+			state.player.print({"mpp.balancer-blocked"})
+			state.output_plan = nil
+			return true
+		end
+	end
+	pending.cursor = stop+1
+	if stop < #pending.objects then return false end
+	for _, object in ipairs(pending.objects) do
 		state.builder_belts[#state.builder_belts+1] = object
 	end
-	state.balanced_outputs = outputs
-	state.belt_count = #outputs
+	state.balanced_outputs = pending.outputs
+	state.belt_count = #pending.outputs
+	state.output_plan = nil
 	return true
 end
 

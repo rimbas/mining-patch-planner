@@ -7,7 +7,7 @@ local EAST, NORTH, SOUTH, WEST = util.directions()
 function protection.scan(state, area)
 	local grid, c, size = state.grid, state.coords, state.miner.size
 	local convert = util.coord_convert[state.direction_choice]
-	local function mark(box)
+	local function mark(box, underground)
 		if not box then return end
 		local a, b = box.left_top, box.right_bottom
 		local x1, y1, x2, y2 = a.x, a.y, b.x, b.y
@@ -25,6 +25,7 @@ function protection.scan(state, area)
 				local x, y = convert(wx+0.5-c.ix1, wy+0.5-c.iy1, c.w, c.h)
 				x, y = ceil(x), ceil(y)
 				local tile = grid:get_tile(x, y)
+				if tile and underground then tile.existing_underground = true end
 				if tile and not tile.protected then
 					tile.protected = true
 					grid:forbid(x-size+1, y-size+1, size)
@@ -32,10 +33,15 @@ function protection.scan(state, area)
 			end
 		end
 	end
-	for _, entity in pairs(state.surface.find_entities_filtered{area=area, type="resource", invert=true}) do
-		if entity.type == "entity-ghost" or entity.prototype.is_building or entity.type:find("rail") then
-			mark(entity.bounding_box)
-			mark(entity.secondary_bounding_box)
+	-- Detours may use the outer three tiles of grid padding.
+	local scan_area = {{area.left_top[1]-3, area.left_top[2]-3}, {area.right_bottom[1]+3, area.right_bottom[2]+3}}
+	for _, entity in pairs(state.surface.find_entities_filtered{area=scan_area, type="resource", invert=true}) do
+		local ghost = entity.type == "entity-ghost"
+		if ghost or entity.prototype.is_building or entity.type:find("rail") then
+			local name = ghost and entity.ghost_name or entity.name
+			local underground = name == state.belt.related_underground_belt
+			mark(entity.bounding_box, underground)
+			mark(entity.secondary_bounding_box, underground)
 		end
 	end
 end
@@ -51,13 +57,58 @@ function protection.warn(state)
 	state.player.print{"mpp.protected-obstacle"}
 end
 
+local moves = {{1,0,EAST}, {-1,0,WEST}, {0,-1,NORTH}, {0,1,SOUTH}}
+
+-- Find a short surface path between the two exposed ends. Bound the search
+-- so a continuous rail corridor cannot route a belt across the whole patch.
+local function detour(state, occupied, result, left, right)
+	local grid, y = state.grid, left.grid_y
+	local start, finish = left, right
+	if left.direction == WEST then start, finish = right, left end
+	local first = grid:get_tile(start.grid_x, y)
+	local last = grid:get_tile(finish.grid_x, y)
+	local queue, seen = {{tile=first}}, {[first]=true}
+	local i = 1
+	while i <= #queue and i <= 512 do
+		local current = queue[i]
+		i = i+1
+		for _, move in ipairs(moves) do
+			local x, ty = current.tile.x + move[1], current.tile.y + move[2]
+			local tile = grid:get_tile(x, ty)
+			if tile == last then
+				-- Commit only a complete route. The exit keeps its original direction.
+				local direction = move[3]
+				while current.previous do
+					local t = current.tile
+					result[#result+1] = {
+						name=state.belt_choice, quality=state.belt_quality_choice, thing="belt",
+						grid_x=t.x, grid_y=t.y, direction=direction,
+					}
+					occupied[t] = true
+					direction = current.direction
+					current = current.previous
+				end
+				start.direction = direction
+				return true
+			elseif tile and not seen[tile] and not occupied[tile] and not tile.protected
+				and not tile.built_thing and not tile.avoid and math.abs(ty-y) <= 8
+				and x >= left.grid_x and x <= right.grid_x then
+				seen[tile] = true
+				queue[#queue+1] = {tile=tile, previous=current, direction=move[3]}
+			end
+		end
+	end
+	return false
+end
+
 -- Merged belts are not stored in travel order. Group horizontal runs by row.
 function protection.bridge(state, belts)
-	local rows, result = {}, {}
+	local rows, result, occupied = {}, {}, {}
 	local underground = state.belt.related_underground_belt
 	local reach = state.belt.underground_reach or 0
 	for _, belt in ipairs(belts) do
 		local x, y = belt.grid_x, belt.grid_y
+		occupied[state.grid:get_tile(x,y)] = true
 		if belt.direction == EAST or belt.direction == WEST then
 			rows[y] = rows[y] or {}
 			rows[y][x] = belt
@@ -77,19 +128,22 @@ function protection.bridge(state, belts)
 					finish = finish+1
 				end
 				local left, right = row[x-1], row[finish]
-				local clear = underground and left and right and finish-x+1 <= reach
+				local straight = left and right
+				local clear = underground and finish-x+1 <= reach
 				for col = x-1, finish do
 					local part = row[col]
 					if not part or part.name ~= state.belt_choice or part.direction ~= belt.direction then
-						clear = false
+						straight = false
 						break
 					end
+					-- An existing end of the same tier could steal the new connection.
+					if state.grid:get_tile(col, y).existing_underground then clear = false end
 				end
-				if clear then
+				if straight and clear then
 					left.name, right.name = underground, underground
 					left.type = belt.direction == WEST and "output" or "input"
 					right.type = belt.direction == WEST and "input" or "output"
-				else
+				elseif not straight or not detour(state, occupied, result, left, right) then
 					protection.warn(state)
 				end
 			end

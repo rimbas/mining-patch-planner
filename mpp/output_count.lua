@@ -31,6 +31,8 @@ local function route(inputs, rows, start, add)
 	return outputs, left
 end
 
+count.route = route
+
 function count.pack(inputs, start, add)
 	local rows = {}
 	local top = math.floor((inputs[1].y + inputs[#inputs].y - #inputs + 1)/2)

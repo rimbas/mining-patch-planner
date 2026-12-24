@@ -313,7 +313,7 @@ script.on_event(defines.events.on_built_entity, function(event)
 	local belt_planner_stack = storage.players[event.player_index].belt_planner_stack
 	
 	if #belt_planner_stack == 0 then
-		game.get_player(event.player_index).print({"mpp.msg_belt_planner_err_no_previous_state"})
+		game.get_player(event.player_index).print({"mpp.msg_belt_planner_err_previous_state"})
 		return
 	end
 	

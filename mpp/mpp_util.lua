@@ -838,35 +838,45 @@ function mpp_util.calculate_pole_coverage_simple(state, miner_count, lane_count)
 		bad_positions = {},
 	}
 
-	-- Big poles reach only one tile beyond their footprint at normal quality.
-	-- Each pole straddles two columns. Include the gap after the last even row.
-	if p.name == "big-electric-pole" then
-		cov.pole_start = m.size - 1 - miner_count % 2
-		cov.pole_step = 2 * m.size
-		cov.last_x = state.best_attempt.sx + cov.pole_start + (ceil(miner_count / 2)-1) * cov.pole_step
-		cov.lane_start = -1
-		cov.lane_step = 2 * m.size + 1 + p.size
-		cov.last_y = state.best_attempt.sy - 2 + floor(lane_count / 2) * cov.lane_step
-		return cov
-	end
+	if state.layout_choice == "simple" then
+		-- A drill needs one powered tile. Compare spacing aligned to whole
+		-- drill columns with continuous coverage limited by copper reach.
+		local size, width = m.size, cov.full_miner_width
+		local reach = floor((p.supply_width-p.size)/2)
+		local span = min(p.size + 2*reach, floor(p.wire))
+		local group = min(floor(p.wire/size), 2 + floor((p.size+2*reach-2)/size))
+		-- Short wires need an extra pole at the belt end to join adjacent rows.
+		local margin = p.wire < 2*size+1+p.size and 0 or size-1
+		local columns = max(1, ceil((width-2*margin)/span))
+		local step = max(1, ceil((width-span)/(max(1,columns-1))))
+		if group > 0 and ceil(miner_count/group) <= columns then
+			columns = ceil(miner_count/group)
+			step = group*size
+			cov.pole_start = floor((min(miner_count,group)*size-p.size)/2)
+			if columns > 1 then
+				-- Shift the final, incomplete group inside the drill field.
+				cov.last_column = state.best_attempt.sx + width - ceil((group*size+p.size)/2)
+			end
+		else
+			step = min(span,step)
+			cov.pole_start = max(0, floor((width-(columns-1)*step-p.size)/2))
+		end
+		cov.pole_step = step
+		cov.last_x = state.best_attempt.sx + cov.pole_start + (columns-1)*step
 
-	-- A substation occupies both tiles of the gap between drill pairs.
-	-- Work in top-left tile coordinates until the ghost is created.
-	if p.size == 2 then
-		local period = 2 * m.size + 1 + p.size
-		local span = floor(min(p.supply_width, p.wire))
-		local width = cov.full_miner_width
-		local columns = max(1, ceil(width / span))
-		local stride = ceil(width / columns)
-		local pairs = ceil(lane_count / 2)
-		local rows_per_step = min(2, max(1, floor(span / period)))
-		local first = rows_per_step == 2 and pairs > 1 and 1 or 0
-		cov.pole_start = max(0, floor((width - (columns-1)*stride - p.size)/2))
-		cov.pole_step = stride
-		cov.last_x = state.best_attempt.sx + cov.pole_start + (columns-1)*stride
-		cov.lane_start = first * period - 1
-		cov.lane_step = rows_per_step * period
-		cov.last_y = state.best_attempt.sy - 2 + (first + (ceil(pairs/rows_per_step)-1)*rows_per_step)*period
+		-- Count the drill rows reached on either side of a pole gap.
+		local period = 2*size + 1 + p.size
+		local rows = 2*floor(reach/period)
+		local remainder = reach % period
+		if remainder >= 1 then rows = rows+1 end
+		if remainder >= size+2 then rows = rows+1 end
+		local stride = max(1,min(rows,floor(p.wire/period)))
+		local first = min(floor(rows/2),floor(lane_count/2))
+		local intervals = max(0,ceil((lane_count-rows-2*first)/(2*stride)))
+		first = max(0,min(first, floor(lane_count/2)-intervals*stride))
+		cov.lane_start = first*period + 1 - p.size
+		cov.lane_step = stride*period
+		cov.last_y = state.best_attempt.sy - p.size + (first+intervals*stride)*period
 		return cov
 	end
 
