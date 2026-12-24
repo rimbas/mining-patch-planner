@@ -3,6 +3,7 @@ local common = require("layouts.common")
 local simple = require("layouts.simple")
 local mpp_util = require("mpp.mpp_util")
 local builder = require("mpp.builder")
+local drill_circuits = require("mpp.drill_circuits")
 
 local table_insert = table.insert
 local floor, ceil = math.floor, math.ceil
@@ -15,7 +16,7 @@ local layout = table.deepcopy(simple)
 layout.name = "super_compact"
 layout.translation = {"", "[entity=underground-belt] ", {"mpp.settings_layout_choice_super_compact"}}
 
-layout.restrictions.miner_size = {3, 3}
+layout.restrictions.miner_size = {3, 5}
 layout.restrictions.miner_radius = {1, 20}
 layout.restrictions.uses_underground_belts = true
 layout.restrictions.pole_omittable = true
@@ -37,13 +38,23 @@ layout.do_power_pole_joiners = false
 ---@param self SuperCompactLayout
 ---@param state SuperCompactState
 function layout:validate(state)
+	if state.miner_choice == "big-mining-drill" then
+		local belt = mpp_util.belt_struct(state.belt_choice)
+		if (belt.underground_reach or 0) < 8 then
+			return nil, {"mpp.msg_big_drill_belt"}
+		end
+		local pole = mpp_util.pole_struct(state.pole_choice, state.pole_quality_choice)
+		if state.pole_choice ~= "none" and pole.wire < 9 then
+			return nil, {"mpp.msg_big_drill_pole"}
+		end
+	end
 	return true
 end
 
 ---@param self SuperCompactLayout
 ---@param proto MinerStruct
 function layout:restriction_miner(proto)
-	return proto.symmetric
+	return proto.size == 3 or proto.name == "big-mining-drill"
 end
 
 ---@param self SuperCompactLayout
@@ -107,14 +118,16 @@ function layout:_placement_attempt(state, attempt)
 		end
 	end
 
-	miner_stagger(0, -2, SOUTH, 1)
-	miner_stagger(3,  0, EAST,  1)
-	miner_stagger(0,  2, NORTH, 2)
-
-	-- the redundant calculation makes it easier to find the stagger offset
-	miner_stagger(0+size, -2+size+2, SOUTH, 3)
-	miner_stagger(3-size,  0+size+2, EAST,  3)
-	miner_stagger(0+size,  2+size+2, NORTH, 4)
+	-- Each belt serves two facing drills and one side drill. Shift the next
+	-- trio by half a cell to fit a side drill between the two facing pairs.
+	local offset = (size + 1) / 2
+	local pitch = size + offset
+	miner_stagger(0, -offset, SOUTH, 1)
+	miner_stagger(size, 0, EAST, 1)
+	miner_stagger(0, offset, NORTH, 2)
+	miner_stagger(size, pitch-offset, SOUTH, 3)
+	miner_stagger(0, pitch, EAST, 3)
+	miner_stagger(size, pitch+offset, NORTH, 4)
 
 	local result = {
 		sx = shift_x,
@@ -220,7 +233,7 @@ function layout:_process_mining_drill_lanes(state)
 		local lane1 = miner_lanes[i]
 		local lane2 = miner_lanes[i+1]
 		
-		local y = attempt.sy + 2 + (m.size + 2) * floor(i/2)
+		local y = attempt.sy + 1 + m.middle + (m.size + m.middle + 1) * floor(i/2)
 
 		if (not lane1 or #lane1 == 0) and (not lane2 or #lane2 == 0) then
 			belts:push{
@@ -403,7 +416,7 @@ function layout:prepare_pole_layout(state)
 	for i, belt in ipairs(state.belts) do
 		local y = belt.y
 		local index_x = 1
-		local x_start = belt.x_start + (belt.index % 2) * 3
+		local x_start = belt.x_start + (belt.index % 2) * size
 		for x = x_start, belt.x_end, size * 2 do
 			local miner1 = G:get_tile(x, y-1)
 			local miner2 = G:get_tile(x, y+1)
@@ -413,21 +426,25 @@ function layout:prepare_pole_layout(state)
 			
 			if built then
 				if x == belt.x_start then
-					belt_start_adjust = min(belt_start_adjust, -1)
+					belt_start_adjust = min(belt_start_adjust, -state.miner.middle)
 				end
 				
-				if pole_choice ~= "none" then
-					builder_power_poles:push{
-						name=pole_choice,
-						quality=pole_quality,
-						thing = "pole",
-						grid_x = x,
-						grid_y = y,
-						no_light = true,
-						ix = index_x, iy = i,
-					}
+				-- A 10x16 cell needs two adjacent poles. The longest wire
+				-- spans 9 tiles horizontally or sqrt(4^2 + 8^2) diagonally.
+				for px = x - state.miner.middle + 1, x do
+					if pole_choice ~= "none" then
+						builder_power_poles:push{
+							name=pole_choice,
+							quality=pole_quality,
+							thing = "pole",
+							grid_x = px,
+							grid_y = y,
+							no_light = true,
+							ix = index_x, iy = i,
+						}
+					end
+					G:build_thing_simple(px, y, "pole")
 				end
-				G:build_thing_simple(x, y, "pole")
 			end
 			
 			index_x = index_x + 1
@@ -548,7 +565,7 @@ function layout:placement_miners(state)
 
 	local M = state.miner
 	local grid = state.grid
-	local module_inv_size = state.miner.module_inventory_size --[[@as uint]]
+	local module_inv_size = common.module_count(state)
 
 	for _, miner in ipairs(state.best_attempt.miners) do
 		
@@ -562,7 +579,7 @@ function layout:placement_miners(state)
 			mirror = miner.mirror,
 		}
 
-		if state.module_choice ~= "none" then
+		if ghost and module_inv_size > 0 and state.module_choice ~= "none" then
 			local item_plan = {}
 			for j = 1, module_inv_size do
 				item_plan[j] = {
@@ -579,6 +596,7 @@ function layout:placement_miners(state)
 		end
 	end
 
+	drill_circuits.connect(state)
 	return "placement_belts"
 end
 

@@ -8,6 +8,7 @@ local grid_mt = require("mpp.grid_mt")
 local mpp_util = require("mpp.mpp_util")
 local color = require("mpp.color")
 local builder = require("mpp.builder")
+local drill_circuits = require("mpp.drill_circuits")
 local common   = require("layouts.common")
 local compatibility = require("mpp.compatibility")
 local belt_planner  = require("mpp.belt_planner")
@@ -1366,6 +1367,7 @@ function layout:placement_miners(state)
 		end
 	end
 
+	drill_circuits.connect(state)
 	return "placement_all"
 end
 

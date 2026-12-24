@@ -322,6 +322,7 @@ end
 ---@param restrictions Restrictions
 function common.is_pole_restricted(pole, restrictions)
 	return false
+		or (pole.size == 2 and pole.name ~= "substation")
 		or pole.size < restrictions.pole_width[1]
 		or restrictions.pole_width[2] < pole.size
 		or pole.supply_area_distance < restrictions.pole_supply_area[1]
@@ -595,6 +596,12 @@ end
 
 ---@param state State
 ---@return number
+function common.module_count(state)
+	local slots = state.miner.module_inventory_size or 0
+	local limit = state.module_limit or 0
+	return limit > 0 and min(limit, slots) or slots
+end
+
 function common.get_mining_drill_production_from_state(state)
 	local drill_speed = prototypes.entity[state.miner_choice].mining_speed
 	local belt_speed = prototypes.entity[state.belt_choice].belt_speed * 60 * 4
@@ -615,8 +622,8 @@ function common.get_mining_drill_production_from_state(state)
 		elseif mod.category == "productivity" then
 			productivity = quality_clamp(productivity, level)
 		end
-		module_speed = module_speed + math.max(speed * state.miner.module_inventory_size, -0.8)
-		drill_productivity = drill_productivity + productivity * state.miner.module_inventory_size
+		module_speed = module_speed + math.max(speed * common.module_count(state), -0.8)
+		drill_productivity = drill_productivity + productivity * common.module_count(state)
 	end
 	local multiplier = drill_speed / resource_hardness * module_speed * drill_productivity
 	return multiplier

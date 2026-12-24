@@ -839,6 +839,26 @@ function mpp_util.calculate_pole_coverage_simple(state, miner_count, lane_count)
 	}
 
 	-- Shift subtract
+	-- A substation occupies both tiles of the gap between drill pairs.
+	-- Work in top-left tile coordinates until the ghost is created.
+	if p.size == 2 then
+		local period = 2 * m.size + 1 + p.size
+		local span = floor(min(p.supply_width, p.wire))
+		local width = cov.full_miner_width
+		local columns = max(1, ceil(width / span))
+		local stride = ceil(width / columns)
+		local pairs = ceil(lane_count / 2)
+		local rows_per_step = min(2, max(1, floor(span / period)))
+		local first = rows_per_step == 2 and pairs > 1 and 1 or 0
+		cov.pole_start = max(0, floor((width - (columns-1)*stride - p.size)/2))
+		cov.pole_step = stride
+		cov.last_x = state.best_attempt.sx + cov.pole_start + (columns-1)*stride
+		cov.lane_start = first * period - 1
+		cov.lane_step = rows_per_step * period
+		cov.last_y = state.best_attempt.sy - 2 + (first + (ceil(pairs/rows_per_step)-1)*rows_per_step)*period
+		return cov
+	end
+
 	local covered_miners = ceil(p.supply_width / m.size)
 	local miner_step = covered_miners * m.size
 

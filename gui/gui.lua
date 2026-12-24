@@ -976,7 +976,7 @@ local function update_pole_selection(player_data)
 			filterable=true,
 			disabled=is_restricted,
 		}
-		if pole_proto.name == choices.pole_choice then existing_choice_is_valid = true end
+		if not is_restricted and pole_proto.name == choices.pole_choice then existing_choice_is_valid = true end
 
 		::skip_pole::
 	end
@@ -1068,7 +1068,7 @@ local function update_misc_selection(player)
 				name = existing_choice,
 				quality = existing_quality_choice,
 			}
-			local mult = drill_proto.module_inventory_size
+			local mult = common.module_count{miner=drill_proto, module_limit=player.mod_settings["mpp-module-limit"].value}
 			-- tooltip = List{"", {"item-name."..elem_value.name}, "\n", {"mpp.label_right_click_to_clear"}}
 			tooltip = List{"", mpp_util.entity_name_with_quality(module_proto.localised_name, existing_quality_choice) --[[@as any]]}
 			tooltip:append("\n", {"mpp.label_right_click_to_clear"})
