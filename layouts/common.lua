@@ -378,6 +378,7 @@ function common.draw_belt_lane(state, belt)
 	local w1, w2 = 4, 10
 	if not belt.lane1 and not belt.lane2 then c1 = c3 end
 	
+	local arrow_direction = belt.reverse and mpp_util.opposite[state.direction_choice] or state.direction_choice
 	local overlay_line = belt.overlay_line
 	if overlay_line then
 		---@type List<LuaRenderObject>
@@ -388,7 +389,7 @@ function common.draw_belt_lane(state, belt)
 			surface=state.surface, players=player, only_in_alt_mode=true,
 			width=w2, color=c2, time_to_live=ttl or 1,
 			target=l2w(x2, y2),
-			vertices=triangles[state.direction_choice][1],
+			vertices=triangles[arrow_direction][1],
 		})
 		
 		for i = 2, #overlay_line do
@@ -424,13 +425,13 @@ function common.draw_belt_lane(state, belt)
 			surface=state.surface, players=player, only_in_alt_mode=true,
 			width=w2, color=c2, time_to_live=ttl or 1,
 			target=l2w(belt.x_start, belt.y),
-			vertices=triangles[state.direction_choice][1],
+			vertices=triangles[arrow_direction][1],
 		})
 		r:push(rendering.draw_polygon{ -- arrow
 			surface=state.surface, players=player, only_in_alt_mode=true,
 			width=0, color=c1, time_to_live=ttl or 1,
 			target=l2w(belt.x_start, belt.y),
-			vertices=triangles[state.direction_choice][2],
+			vertices=triangles[arrow_direction][2],
 		})
 		
 		background:push(rendering.draw_line{ -- background vertical cap
@@ -465,7 +466,7 @@ function common.draw_belt_lane(state, belt)
 			surface=state.surface, players=player, only_in_alt_mode=true,
 			width=w2, color=c2, time_to_live=ttl or 1,
 			target=l2w(x1, y1),
-			vertices=triangles[state.direction_choice][1],
+			vertices=triangles[arrow_direction][1],
 		})
 		r:push(rendering.draw_line{ -- main line
 			surface=state.surface, players=player, only_in_alt_mode=true,
@@ -481,7 +482,7 @@ function common.draw_belt_lane(state, belt)
 			surface=state.surface, players=player, only_in_alt_mode=true,
 			width=0, color=c1, time_to_live=ttl or 1,
 			target=l2w(x1, y1),
-			vertices=triangles[state.direction_choice][2],
+			vertices=triangles[arrow_direction][2],
 		})
 	end
 end
@@ -499,6 +500,8 @@ function common.draw_belt_stats(state, belt, belt_speed, speed1, speed2, stagger
 		return mpp_util.revert(c.gx, c.gy, state.direction_choice, x, y, c.tw, c.th)
 	end
 	local c1, c2, c3, c4 = {.9, .9, .9}, {0, 0, 0}, {1, .2, 0}, {.4, .4, .4}
+	local side = belt.reverse and -1 or 1
+	local direction = belt.reverse and mpp_util.opposite[state.direction_choice] or state.direction_choice
 	x1 = x1 + stagger
 	local capacity_mult = 1
 	if state.miner.drops_full_belt_stacks then
@@ -517,15 +520,15 @@ function common.draw_belt_stats(state, belt, belt_speed, speed1, speed2, stagger
 	r[#r+1] = rendering.draw_text{
 		surface=state.surface, players=player, only_in_alt_mode=true,
 		color=get_color(ratio1), time_to_live=ttl or 1,
-		alignment=alignment[state.direction_choice][1], vertical_alignment="middle",
-		target=l2w(x1-2, y1-.6), scale=1.6,
+		alignment=alignment[direction][1], vertical_alignment="middle",
+		target=l2w(x1-2*side, y1-.6), scale=1.6,
 		text=string.format("%.2f%s/s", cap_prod(ratio1))
 	}
 	r[#r+1] = rendering.draw_text{
 		surface=state.surface, players=player, only_in_alt_mode=true,
 		color=get_color(ratio2), time_to_live=ttl or 1,
-		alignment=alignment[state.direction_choice][2], vertical_alignment="middle",
-		target=l2w(x1-2, y1+.6), scale=1.6,
+		alignment=alignment[direction][2], vertical_alignment="middle",
+		target=l2w(x1-2*side, y1+.6), scale=1.6,
 		text=string.format("%.2f%s/s", cap_prod(ratio2))
 	}
 	local total_ratio = min(capacity_mult, ratio1) + min(capacity_mult, ratio2)
@@ -538,7 +541,7 @@ function common.draw_belt_stats(state, belt, belt_speed, speed1, speed2, stagger
 		surface=state.surface, players=player, only_in_alt_mode=true,
 		color=total_color, time_to_live=ttl or 1,
 		alignment="center", vertical_alignment="middle",
-		target=l2w(x1+accomodation, y1), scale=2,
+		target=l2w(x1+side*accomodation, y1), scale=2,
 		text=string.format("%.2f%s/s", min(2*capacity_mult, total_ratio) * belt_speed, (ratio1>capacity_mult or ratio2>capacity_mult) and  "+" or "")
 	}
 end
@@ -1085,9 +1088,9 @@ function common.display_lane_filling(state)
 		local x = state.best_attempt.sx + 2
 		local y = belts[1].y
 		if state.direction_choice == "east" then
-			y = belts[state.belt_count].y + 6
+			y = belts[#belts].y + 6
 		elseif state.coords.is_vertical then
-			y = y + (belts[state.belt_count].y - y) / 2 + 3
+			y = y + (belts[#belts].y - y) / 2 + 3
 			x = x - 6
 		end
 

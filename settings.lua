@@ -1,6 +1,14 @@
+require("prototypes.protection-settings")
+require("prototypes.planner-defaults")
 require("prototypes.circuit-settings")
 require("prototypes.balancer-settings")
 data:extend{
+	{
+		type="bool-setting",
+		name="mpp-double-ended",
+		setting_type="runtime-per-user",
+		default_value=false,
+	},
 	{
 		type="color-setting",
 		name="mpp-lamp-color",

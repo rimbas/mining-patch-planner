@@ -14,8 +14,22 @@ script.on_nth_tick(11,function()
  choices.pole_choice="substation"
  gui.show_interface(player)
  assert(choices.pole_choice=="substation","Substation was filtered")
+ local body=player.gui.screen.mpp_settings_frame.mpp_settings_scroll
+ assert(body.style.maximal_height==math.max(100,math.floor(player.display_resolution.height/player.display_scale)-140))
  gui.hide_interface(player)
- local function check(dir,miner,w,h,pole,pipe,quality,layoutChoice,merge,mixed)
+ choices.belt_merge_choice=true
+ choices.display_lane_filling_choice=false
+ conf.save_defaults(player,false)
+ choices.pole_choice="small-electric-pole"
+ choices.belt_merge_choice=false
+ choices.display_lane_filling_choice=true
+ storage.players[1].pending_defaults=true
+ gui.show_interface(player)
+ assert(choices.pole_choice=="substation" and choices.belt_merge_choice and not choices.display_lane_filling_choice)
+ conf.save_defaults(player,true)
+ assert(choices.belt_merge_choice and player.mod_settings["mpp-planner-defaults"].value=="")
+ gui.hide_interface(player)
+ local function check(dir,miner,w,h,pole,pipe,quality,layoutChoice,merge,mixed,dual,wanted)
    local ore={}
    for x=1,w do for y=1,h do
      ore[#ore+1]=assert(s.create_entity{name=mixed and x<=12 and "copper-ore" or "iron-ore",position={x+.5,y+.5},amount=1000})
@@ -23,6 +37,9 @@ script.on_nth_tick(11,function()
    choices.ore_filtering_choice=mixed or false
    player.mod_settings["mpp-preferred-ore"]={value="copper-ore"}
    player.mod_settings["mpp-lamp-color"]={value={r=0,g=1,b=0,a=1}}
+   choices.display_lane_filling_choice=true
+   player.mod_settings["mpp-double-ended"]={value=dual or false}
+   player.mod_settings["mpp-output-count"]={value=wanted or 0}
    choices.miner_choice=miner
    choices.direction_choice=dir
    choices.pole_choice=pole
@@ -53,6 +70,28 @@ script.on_nth_tick(11,function()
    end
    log("MPPTEST "..choices.layout_choice.." "..dir.." "..miner.." "..#miners.."/"..#state.builder_miners.." poles "..#poles.."/"..#state.builder_power_poles.." belts "..#state.belts.." splitters "..splitters.." lamps "..lamps)
    assert(#miners==#state.builder_miners and #miners>0 and #poles==#state.builder_power_poles and #poles>0)
+   if wanted then
+      assert(#state.belts==wanted and state.belt_count==wanted,"Incorrect output count")
+      for i,row in ipairs(state.belts) do
+         assert(row.x_start==state.belts[1].x_start and row.y==state.belts[1].y+i-1,"Output spacing")
+      end
+   end
+   if dual then
+      local count,reverse=0,0
+      for _,row in ipairs(state.belts) do
+         count=count+#(row.lane1 or {})+#(row.lane2 or {})
+         if row.reverse then reverse=reverse+1 end
+         assert((row.x_start>row.x2)==row.reverse)
+      end
+      assert(count==#miners and reverse>0 and splitters==0)
+      local fwd,back=0,0
+      for _,g in pairs(s.find_entities_filtered{ghost_type="transport-belt"}) do
+         if g.direction==defines.direction[dir] then fwd=fwd+1
+         elseif g.direction==(defines.direction[dir]+8)%16 then back=back+1
+         else error("Invalid output direction") end
+      end
+      assert(fwd>0 and back>0)
+   end
    local connected={[poles[1]]=true}
    for i=1,#poles do
       for _,p in pairs(poles) do
@@ -89,6 +128,11 @@ script.on_nth_tick(11,function()
    for _,v in pairs(s.find_entities_filtered{type={"entity-ghost","resource"}}) do v.destroy() end
  end
  for _,d in ipairs{"north","east","south","west"} do
+   for _,count in ipairs{1,2,4,6} do
+      check(d,"electric-mining-drill",35,28,"substation",false,nil,"simple",false,false,false,count)
+   end
+   check(d,"electric-mining-drill",35,28,"substation",true,nil,"simple",true,false,true)
+   check(d,"big-mining-drill",39,44,"substation",true,nil,"simple",true,false,true)
    check(d,"electric-mining-drill",35,28,"substation",false,nil,"simple",false,true)
    check(d,"big-mining-drill",50,46,"medium-electric-pole",false,nil,"super_compact")
    check(d,"electric-mining-drill",35,28,"substation")
@@ -99,5 +143,53 @@ script.on_nth_tick(11,function()
  check("north","electric-mining-drill",57,68,"substation",false)
  check("north","electric-mining-drill",8,8,"substation")
  check("north","electric-mining-drill",22,28,"medium-electric-pole")
+ -- Protect existing structures, including the previous plan, in each rotation.
+ player.mod_settings["mpp-protect-buildings"]={value=true}
+ player.mod_settings["mpp-output-count"]={value=0}
+ player.mod_settings["mpp-output-balancer"]={value=false}
+ choices.layout_choice,choices.miner_choice="simple","electric-mining-drill"
+ choices.pole_choice,choices.belt_choice="medium-electric-pole","express-transport-belt"
+ choices.belt_merge_choice,choices.ore_filtering_choice=false,false
+ choices.deconstruction_choice,choices.force_pipe_placement_choice=false,false
+ for _,dir in ipairs{"north","east","south","west"} do
+   choices.direction_choice=dir
+   player.mod_settings["mpp-double-ended"]={value=dir=="east" or dir=="south"}
+   local ore={}
+   for x=1,36 do for y=1,28 do
+     ore[#ore+1]=assert(s.create_entity{name="iron-ore",position={x+.5,y+.5},amount=1000})
+   end end
+   local port=assert(s.create_entity{name="roboport",position={10,10},force=player.force})
+   local ghost=assert(s.create_entity{name="entity-ghost",inner_name="roboport",position={28,18},force=player.force})
+   local protected={port,ghost}
+   for y=1,29,2 do
+     protected[#protected+1]=assert(s.create_entity{name="straight-rail",position={19,y},force=player.force})
+   end
+   local state,err=algorithm.on_player_selected_area{player_index=1,surface=s,entities=ore,area={{1,1},{37,29}}}
+   assert(state,serpent.line(err))
+   state._previous_state={_collected_ghosts={ghost}}
+   for i=1,500 do
+      local result=algorithm.layouts.simple:tick(state)
+      if result==false then break elseif result~=true then state._callback=result end
+      assert(i<500)
+   end
+   for _,entity in ipairs(protected) do
+      assert(entity.valid and not entity.to_be_deconstructed(player.force),"Existing entity removed")
+   end
+   local miners=s.find_entities_filtered{ghost_type="mining-drill"}
+   assert(#miners>0 and #miners==#state.builder_miners,"Drill blocked by building")
+   for _,m in ipairs(miners) do
+      local p=m.position
+      assert(math.abs(p.x-19)>2.2,"Drill on rail")
+      for _,b in ipairs{port,ghost} do
+         assert(math.abs(p.x-b.position.x)>3 or math.abs(p.y-b.position.y)>3,"Drill on roboport")
+      end
+   end
+   local ends=s.count_entities_filtered{ghost_type="underground-belt"}
+   if dir=="west" then assert(ends>=2,"Missing underground rail crossing") end
+   log("MPPTEST protected "..dir.." "..#miners.." drills "..ends.." underground ends")
+   for _,v in pairs(s.find_entities_filtered{type={"entity-ghost","resource","straight-rail","roboport"}}) do v.destroy() end
+ end
+ player.mod_settings["mpp-protect-buildings"]={value=false}
+
  log("MPPTEST passed")
 end)

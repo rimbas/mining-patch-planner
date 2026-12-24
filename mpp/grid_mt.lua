@@ -64,6 +64,7 @@ local need_electricity = {
 ---@field built_thing GridBuilding Is tile occupied by a building entity
 ---@field consumed boolean Is a miner consuming this tile
 ---@field avoid boolean? Should building on the tile be avoided
+---@field protected boolean? Existing structure or entity ghost
 ---@field forbidden boolean? Is the tile in range of mixed resource
 ---@field convolve_outer number Separable convolution calculation
 ---@field convolve_inner number Separable convolution calculation

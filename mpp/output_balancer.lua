@@ -1,4 +1,5 @@
 local util = require("mpp.mpp_util")
+local count = require("mpp.output_count")
 local EAST, NORTH, SOUTH, WEST = util.directions()
 local balancer = {}
 
@@ -66,8 +67,11 @@ local function bank(inputs, first, n, x, add, outputs)
 end
 
 function balancer.plan(state)
-	if state.layout_choice ~= "simple" or state.balanced_outputs
-		or not settings.get_player_settings(state.player.index)["mpp-output-balancer"].value then return false end
+	if state.layout_choice ~= "simple" or state.balanced_outputs then return false end
+	local options = settings.get_player_settings(state.player.index)
+	local balance = options["mpp-output-balancer"].value
+	local wanted = options["mpp-output-count"].value
+	if not balance and wanted == 0 then return false end
 
 	local inputs, start = {}, math.huge
 	for _, belt in ipairs(state.belts) do
@@ -76,15 +80,17 @@ function balancer.plan(state)
 			start = math.min(start, belt.x_start)
 		end
 	end
-	if #inputs < 2 then return false end
+	if #inputs == 0 or (#inputs == 1 and wanted == 0) then return false end
+	local target = wanted > 0 and wanted or #inputs
+	balance = balance and target > 1
 	table.sort(inputs, function(a,b) return a.y < b.y end)
 
 	local splitter = state.belt_choice:gsub("transport%-belt$", "splitter")
 	local proto = prototypes.entity[splitter]
 	local underground = state.belt.related_underground_belt
-	if not proto or proto.type ~= "splitter" or proto.tile_width ~= 2 or proto.tile_height ~= 1
+	if (balance or target ~= #inputs) and (not proto or proto.type ~= "splitter" or proto.tile_width ~= 2 or proto.tile_height ~= 1
 		or proto.belt_speed ~= prototypes.entity[state.belt_choice].belt_speed
-		or (#inputs > 2 and (not underground or (state.belt.underground_reach or 0) < 2)) then
+		or (balance and target > 2 and (not underground or (state.belt.underground_reach or 0) < 2))) then
 		state.player.print({"mpp.balancer-unavailable"})
 		return false
 	end
@@ -92,7 +98,7 @@ function balancer.plan(state)
 	local objects, outputs = {}, {}
 	local blocked = false
 	local c, dir = state.coords, state.direction_choice
-	local function add(x, y, direction, kind)
+	local function add(x, y, direction, kind, output_priority)
 		local split = kind == "splitter"
 		local name = split and splitter or kind and underground or state.belt_choice
 		for row = math.floor(y), math.ceil(y) do
@@ -108,16 +114,28 @@ function balancer.plan(state)
 		objects[#objects+1] = {
 			name=name, quality=state.belt_quality_choice, thing="belt",
 			grid_x=x, grid_y=y, direction=direction,
+			output_priority=output_priority,
 			type=not split and kind or nil,
 			extent_w=0.5, extent_h=split and 1 or 0.5,
 		}
 	end
-	local first = 1
-	while first <= #inputs do
-		local remaining = #inputs-first+1
-		local size = remaining == 5 and 3 or math.min(remaining, 4)
-		bank(inputs, first, size, start-7, add, outputs)
-		first = first + size
+	if target ~= #inputs then
+		inputs,start = count.resize(inputs,target,start,balance,add)
+	end
+	if balance then
+		local first = 1
+		while first <= #inputs do
+			local remaining = #inputs-first+1
+			local size = remaining == 5 and 3 or math.min(remaining, 4)
+			bank(inputs, first, size, start-7, add, outputs)
+			first = first + size
+		end
+		start = start-12
+	else
+		outputs = inputs
+	end
+	if wanted > 0 then
+		outputs = count.pack(outputs,start,add)
 	end
 	if blocked then
 		state.player.print({"mpp.balancer-blocked"})
@@ -127,6 +145,7 @@ function balancer.plan(state)
 		state.builder_belts[#state.builder_belts+1] = object
 	end
 	state.balanced_outputs = outputs
+	state.belt_count = #outputs
 	return true
 end
 

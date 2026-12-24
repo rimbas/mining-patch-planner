@@ -1,5 +1,6 @@
 local direction = defines.direction
 local mpp_util = require("mpp.mpp_util")
+local protection = require("mpp.protection")
 local EAST, NORTH, SOUTH, WEST, ROTATION = mpp_util.directions()
 local coord_revert_world = mpp_util.revert_world
 local builder = {}
@@ -48,7 +49,7 @@ function builder.create_entity_builder(state, opts)
 	-- local is_space = state.is_space
 
 	local deconstruction_planner
-	if opts.do_deconstruction then
+	if opts.do_deconstruction and not state.protect_buildings then
 		deconstruction_planner = storage.script_inventory[state.deconstruction_choice and 2 or 1]
 	end
 
@@ -84,7 +85,7 @@ function builder.create_entity_builder(state, opts)
 		end
 
 		--local can_place = surface.can_place_entity(ghost)
-		if check_allowed and not surface.can_place_entity{
+		if (check_allowed or state.protect_buildings) and not surface.can_place_entity{
 			name = ghost.inner_name,
 			-- name = "entity-ghost",
 			-- inner_name = ghost.inner_name,
@@ -94,6 +95,7 @@ function builder.create_entity_builder(state, opts)
 			build_check_type = _build_check_type,
 			--forced = true,
 		} then
+			if state.protect_buildings then protection.warn(state) end
 			return
 		end
 		
@@ -147,6 +149,8 @@ function builder.create_entity_builder(state, opts)
 			if collected_ghosts then
 				collected_ghosts[#collected_ghosts+1] = result
 			end
+		elseif state.protect_buildings then
+			protection.warn(state)
 		end
 		return result
 	end

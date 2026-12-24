@@ -1,6 +1,8 @@
 local common = require("layouts.common")
 local drill_circuits = require("mpp.drill_circuits")
+local double_ended = require("mpp.double_ended")
 local output_balancer = require("mpp.output_balancer")
+local protection = require("mpp.protection")
 local base = require("layouts.base")
 local grid_mt = require("mpp.grid_mt")
 local pole_grid_mt = require("mpp.pole_grid_mt")
@@ -21,6 +23,8 @@ local EAST, NORTH, SOUTH, WEST = mpp_util.directions()
 local layout = table.deepcopy(base)
 
 ---@class SimpleState : State
+---@field protect_buildings? boolean
+---@field protection_warning? boolean
 ---@field debug_dump boolean
 ---@field saved_attempts PlacementAttempt[] -- for debugging, exporting state data
 ---@field first_pass any
@@ -137,6 +141,10 @@ end
 ---@param self SimpleLayout
 ---@param state SimpleState
 function layout:start(state)
+	if state.layout_choice == "simple" and state.player.mod_settings["mpp-protect-buildings"].value then
+		state.protect_buildings = true
+		return "initialize_grid"
+	end
 	return "deconstruct_previous_ghosts"
 end
 
@@ -223,6 +231,7 @@ function layout:preprocess_grid(state)
 	}
 	local conv = coord_convert[state.direction_choice]
 	local gx, gy = state.coords.ix1 - 1, state.coords.iy1 - 1
+	if state.protect_buildings then protection.scan(state, tile_area) end
 	if state.avoid_water_choice then
 		local avoid_tiles = state.surface.find_tiles_filtered{area=tile_area, collision_mask="water_tile"}
 
@@ -523,7 +532,8 @@ function layout:_placement_attempt(state, attempt)
 				column = column_index,
 				direction = row_index % 2 == 1 and SOUTH or NORTH,
 			}
-			if tile.forbidden then
+			local output = state.protect_buildings and M.output_rotated[miner.direction]
+			if tile.forbidden or (output and protection.blocked(grid, x+output.x, y+output.y)) then
 				-- no op
 			elseif tile.neighbors_outer > 0 and heuristic(tile) then
 				miners[#miners+1] = miner
@@ -1348,7 +1358,10 @@ function layout:prepare_belt_layout(state)
 
 	local belt_env, builder_belts, deconstruct_spec = common.create_belt_building_environment(state)
 	
-	if state.belt_merge_choice and belt_count > 1 then
+	state.double_ended = state.layout_choice == "simple" and state.player.mod_settings["mpp-double-ended"].value
+	if state.double_ended then
+		double_ended(state, belt_env)
+	elseif state.belt_merge_choice and belt_count > 1 then
 		for i = 1, belt_count - 1 do
 			self:_apply_belt_merge_strategy(state, belts[i],  belts[i+1], SOUTH)
 		end
@@ -1381,6 +1394,7 @@ function layout:prepare_belt_layout(state)
 		end
 	end
 	
+	if state.protect_buildings then builder_belts = protection.bridge(state, builder_belts) end
 	state.builder_belts = builder_belts
 	common.commit_built_tiles_to_grid(G, builder_belts, "belt")
 
@@ -1754,7 +1768,8 @@ end
 ---@param self SimpleLayout
 ---@param state SimpleState
 function layout:expensive_deconstruct(state)
-	output_balancer.plan(state)
+	if not state.double_ended then output_balancer.plan(state) end
+	if state.protect_buildings then return "placement_miners" end
 	local c, DIR = state.coords, state.direction_choice
 	local player, surface = state.player, state.surface
 
@@ -1868,7 +1883,10 @@ function layout:placement_belts(state)
 	local create_entity = builder.create_entity_builder(state)
 
 	for _, belt in ipairs(state.builder_belts or {}) do
-		create_entity(belt)
+		local ghost = create_entity(belt)
+		if ghost and ghost.valid and belt.output_priority then
+			ghost.splitter_output_priority = belt.output_priority
+		end
 	end
 
 	return "placement_poles"
@@ -2019,6 +2037,7 @@ function layout:finish(state)
 		end
 	end
 
+	state.belts = state.dual_outputs or state.belts
 	common.display_lane_filling(state)
 	state.belts = state.balanced_outputs or state.belts
 
@@ -2026,7 +2045,7 @@ function layout:finish(state)
 		common.save_state_to_file(state, "json")
 	end
 	
-	if state.belt_planner_choice then
+	if state.belt_planner_choice and not state.double_ended then
 		belt_planner.clear_belt_planner_stack(storage.players[state.player.index])
 		common.give_belt_blueprint(state)
 	end
