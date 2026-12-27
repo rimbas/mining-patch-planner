@@ -22,7 +22,7 @@ layout.restrictions.miner_size = {3, 10e3}
 layout.restrictions.miner_radius = {1, 10e3}
 layout.restrictions.uses_underground_belts = true
 layout.restrictions.pole_omittable = true
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 layout.restrictions.pole_length = {7.5, 10e3}
 layout.restrictions.pole_supply_area = {2.5, 10e3}
 layout.restrictions.pole_zero_gap = false
@@ -40,12 +40,16 @@ layout.do_power_pole_joiners = true
 ---@param state CompactState
 function layout:initialize(state)
 	base.initialize(self, state)
-	state.pole_gap = 0
+	-- A 2x2 pole cannot share the one-tile drill output lane.
+	state.pole_gap = state.pole.size == 2 and 2 or 0
 end
 
 ---@param state CompactState
 ---@return PlacementAttempt
 function layout:_placement_attempt(state, attempt)
+	if state.pole.size == 2 then
+		return simple._placement_attempt(self, state, attempt)
+	end
 	local grid = state.grid
 	local M = state.miner
 	local size = M.size
@@ -115,12 +119,15 @@ end
 ---@param state CompactState
 function layout:prepare_pole_layout(state)
 	local M, C, P, G = state.miner, state.coords, state.pole, state.grid
-	local power_grid = pole_grid_mt.new()
-	state.power_grid = power_grid
-	
 	local belts = self:_process_mining_drill_lanes(state)
 	state.belts = belts
 	state.belt_count = #belts
+	if P.size == 2 then
+		return simple.prepare_pole_layout(self, state)
+	end
+
+	local power_grid = pole_grid_mt.new()
+	state.power_grid = power_grid
 	
 	local coverage = mpp_util.calculate_pole_coverage_interleaved(state, state.miner_max_column, state.miner_lane_count, state.best_attempt.sx)
 	
@@ -378,6 +385,7 @@ function layout:prepare_belt_layout(state)
 
 	state.builder_belts = builder_belts
 	common.commit_built_tiles_to_grid(G, builder_belts, "belt")
+	if P.size == 2 then return "prepare_lamp_layout" end
 	
 	if (
 		self.do_power_pole_joiners

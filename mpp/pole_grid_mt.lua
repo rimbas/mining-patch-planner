@@ -138,7 +138,7 @@ function pole_grid_mt:find_connectivity(P)
 		---@param pole GridPole
 		---@param depth_remaining number
 		local function recurse_pole(pole, depth_remaining)
-			not_visited[start_pole] = nil
+			not_visited[pole] = nil
 			
 			if not pole.has_consumers then
 				unconnected[pole] = true

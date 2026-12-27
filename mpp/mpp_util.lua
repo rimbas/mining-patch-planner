@@ -816,64 +816,40 @@ function mpp_util.calculate_pole_coverage_interleaved(state, miner_count, lane_c
 	return cov
 end
 
----Calculates the spacing for belt interleaved power poles
----@param state State
+---Return the left edge of each pole relative to the first drill column.
+---@param state SimpleState|PlayerChoices
 ---@param miner_count number
----@param lane_count number
----@return PoleSpacingStruct
-function mpp_util.calculate_pole_coverage_simple(state, miner_count, lane_count)
+---@return integer[]
+function mpp_util.calculate_pole_coverage_simple(state, miner_count)
 	local m = mpp_util.miner_struct(state.miner_choice)
 	local p = mpp_util.pole_struct(state.pole_choice, state.pole_quality_choice)
-	
-	---@type PoleSpacingStruct
-	local cov = {
-		capable_span = false,
-		lane_start = 1,
-		lane_step = 1,
-		pole_start = 1,
-		pole_step = 1,
-		lamp_alter = false,
-		full_miner_width = miner_count * m.size,
-		pattern = {},
-		bad_positions = {},
-	}
+	local offsets = {}
 
-	-- Shift subtract
-	local covered_miners = ceil(p.supply_width / m.size)
-	local miner_step = covered_miners * m.size
-
-	-- Special handling to shift back small radius power poles so they don't poke out
-	local capable_span = false
-
-	if floor(p.wire) >= miner_step then
-		capable_span = true
+	-- A drill needs one powered tile. Compare spacing aligned to whole
+	-- drill columns with continuous coverage limited by copper reach.
+	local size, width = m.size, miner_count*m.size
+	local reach = floor((p.supply_width-p.size)/2)
+	local span = min(p.size + 2*reach, floor(p.wire))
+	local group = min(floor(p.wire/size), 2 + floor((p.size+2*reach-2)/size))
+	-- Short wires need an extra pole at the belt end to join adjacent rows.
+	local margin = p.wire < 2*size+1+p.size and 0 or size-1
+	local columns = max(1, ceil((width-2*margin)/span))
+	local step, first
+	local aligned = group > 0 and ceil(miner_count/group) <= columns
+	if aligned then
+		columns = ceil(miner_count/group)
+		step = group*size
+		first = floor((min(miner_count,group)*size-p.size)/2)
 	else
-		miner_step = floor(p.wire)
+		step = min(span, max(1, ceil((width-span)/max(1,columns-1))))
+		first = max(0, floor((width-(columns-1)*step-p.size)/2))
 	end
-	cov.capable_span = capable_span
-
-	local pole_start = m.middle
-	if capable_span then
-		if covered_miners % 2 == 0 then
-			pole_start = m.size-1
-		elseif miner_count % covered_miners == 0 and miner_step ~= m.size then
-			pole_start = pole_start + m.size
-		end
+	for i=1,columns do offsets[i] = first + (i-1)*step end
+	-- Shift the final, incomplete group inside the drill field.
+	if aligned and columns > 1 then
+		offsets[columns] = width - ceil((step+p.size)/2)
 	end
-
-	cov.pole_start = pole_start
-	cov.pole_step = miner_step
-
-	cov.lane_start = 0
-	cov.lane_step = m.size * 2 + 2
-	local lane_pairs = floor(lane_count / 2)
-	local lane_coverage = ceil((p.radius-1) / (m.size + 0.5))
-	if lane_coverage > 1 then
-		cov.lane_start = (ceil(lane_pairs / 2) % 2 == 0 and 1 or 0) * (m.size * 2 + 2)
-		cov.lane_step = lane_coverage * (m.size * 2 + 2)
-	end
-
-	return cov
+	return offsets
 end
 
 ---@param t table

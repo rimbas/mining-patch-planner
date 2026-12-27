@@ -469,8 +469,8 @@ function grid_mt:needs_power(mx, my, pole)
 	if type(pole) == "table" then
 		local size = pole.size
 		local extent = ceil((pole.supply_width-size) / 2)
-		nx1, nx2 = mx - extent, mx + extent
-		ny1, ny2 = my - extent, my + extent
+		nx1, nx2 = mx - extent, mx + extent + size - 1
+		ny1, ny2 = my - extent, my + extent + size - 1
 	else
 		nx1, nx2 = mx, mx+pole-1
 		ny1, ny2 = my, my+pole-1

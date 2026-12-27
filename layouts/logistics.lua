@@ -51,6 +51,7 @@ function layout:prepare_belt_layout(state)
 		end
 	end
 	
+	if P.size == 2 and self.restrictions.lamp_available then return "prepare_lamp_layout" end
 	if (
 		self.do_power_pole_joiners
 		and state.pole_choice ~= "none"

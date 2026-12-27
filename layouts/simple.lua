@@ -2,6 +2,7 @@ local common = require("layouts.common")
 local base = require("layouts.base")
 local grid_mt = require("mpp.grid_mt")
 local pole_grid_mt = require("mpp.pole_grid_mt")
+local pole_layout = require("mpp.pole_layout")
 local mpp_util = require("mpp.mpp_util")
 local builder = require("mpp.builder")
 local cliffs = require("mpp.cliffs")
@@ -57,7 +58,7 @@ layout.restrictions.miner_size = {0, 10e3}
 layout.restrictions.miner_radius = {0, 10e3}
 layout.restrictions.pole_zero_gap = true
 layout.restrictions.pole_omittable = true
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 layout.restrictions.pole_length = {5, 10e3}
 layout.restrictions.pole_supply_area = {2.5, 10e3}
 layout.restrictions.lamp_available = true
@@ -482,6 +483,21 @@ function layout:_get_layout_heuristic(state)
 	end
 end
 
+-- A facing pair of drill rows shares a belt. Pack pairs back to back
+-- unless a pole lane is needed. A single powered tile supplies a drill.
+local function pole_lane_spacing(state)
+	local size, pole = state.miner.size, state.pole
+	local pair = 2*size + 1
+	local reach = floor((pole.supply_width-pole.size)/2)
+	local rows = 2*floor(reach/pair)
+	if reach % pair >= 1 then rows = rows+1 end
+	if reach % pair >= size+2 then rows = rows+1 end
+
+	-- The gap belongs to the pole lane only once per wire span.
+	local stride = max(1, min(rows, floor((pole.wire-pole.size)/pair)))
+	return 2*floor(rows/2), 2*stride, rows
+end
+
 ---@param self SimpleLayout
 ---@param state SimpleState
 ---@param attempt PlacementCoords
@@ -491,7 +507,9 @@ function layout:_placement_attempt(state, attempt)
 	local grid = state.grid
 	local M = state.miner
 	local size, area = M.size, M.area
-	local pole_gap = state.pole_gap
+	local first, stride = pole_lane_spacing(state)
+	-- The single-tile Pipe layout needs a rear pipe in every gap.
+	if state.layout_choice == "pipe" and state.pole.size == 1 then stride = 2 end
 	local miners, postponed = {}, {}
 	local heuristic_values = common.init_heuristic_values()
 	local lane_layout = {}
@@ -502,7 +520,6 @@ function layout:_placement_attempt(state, attempt)
 
 	local row_index = 1
 	local y = shift_y
-	-- for y = shift_y, state.coords.th + size, size * 2 + pole_gap do
 	
 	while y < state.coords.th + size do
 		local column_index = 1
@@ -534,10 +551,11 @@ function layout:_placement_attempt(state, attempt)
 			column_index = column_index + 1
 		end
 		
-		if row_index % 2 == 0 then
-			y = y + size + pole_gap
-		else
-			y = y + size + 1
+		y = y + size
+		if row_index % 2 == 1 then
+			y = y + 1
+		elseif row_index >= first and (row_index-first) % stride == 0 then
+			y = y + state.pole_gap
 		end
 		row_index = row_index + 1
 	end
@@ -1049,42 +1067,31 @@ end
 function layout:prepare_pole_layout(state)
 	local next_step ="prepare_belt_layout"
 
-	local C, M, P, G = state.coords, state.miner, state.pole, state.grid
+	local M, P, G = state.miner, state.pole, state.grid
 	local attempt = state.best_attempt
-
-	local supply_area, wire_reach = 3, 9
-	supply_area, wire_reach = P.supply_width, P.wire
 
 	---@type PowerPoleGhostSpecification[]
 	local builder_power_poles = {}
 	state.builder_power_poles = builder_power_poles
 
-	if state.pole_gap == 0 then return next_step end
+	if state.pole_gap == 0 or state.miner_max_column == 0 or state.miner_lane_count == 0 then return next_step end
 
-	local coverage = mpp_util.calculate_pole_coverage_simple(state, state.miner_max_column, state.miner_lane_count)
+	local offsets = mpp_util.calculate_pole_coverage_simple(state, state.miner_max_column)
 
 	local power_grid = pole_grid_mt.new()
 	state.power_grid = power_grid
 
-	-- rendering.draw_circle{
-	-- 	surface = state.surface,
-	-- 	player = state.player,
-	-- 	filled = true,
-	-- 	color = {1, 1, 1},
-	-- 	radius = 0.5,
-	-- 	target = mpp_revert(c.gx, c.gy, DIR, attempt.sx, attempt.sy, c.tw, c.th),
-	-- }
-
-	local pole_lanes = {}
-
-	--local y = attempt.sy + m.size + (m.size + pole_gap) * (i-1)
-
-	local iy = 1
-	for y = attempt.sy + coverage.lane_start - 1, C.th + M.size, coverage.lane_step do
-		local ix, pole_lane = 1, {}
-		pole_lanes[#pole_lanes+1] = pole_lane
-		for x = attempt.sx + coverage.pole_start, attempt.sx + coverage.full_miner_width + 1, coverage.pole_step do
-			local no_light = coverage.lamp_alter and ix % 2 == 0 or nil
+	local first, stride, rows = pole_lane_spacing(state)
+	local count = state.miner_lane_count
+	local intervals = max(0, ceil((count-first-rows)/stride))
+	for iy = 1, intervals+1 do
+		-- An incomplete final group needs its pole just beyond the last
+		-- drill row. Leave the output belt free for a lone south-facing row.
+		local row = min(first+(iy-1)*stride, count)
+		local y = row == 0 and attempt.sy - P.size or attempt.lane_layout[row].y + M.size + row % 2
+		local pole_lane = {}
+		for ix, offset in ipairs(offsets) do
+			local x = attempt.sx + offset
 			local has_consumers = G:needs_power(x, y, P)
 
 			---@type GridPole
@@ -1095,30 +1102,19 @@ function layout:prepare_pole_layout(state)
 				backtracked = false,
 				built = has_consumers,
 				connections = {},
-				no_light = no_light,
 			}
-			--power_poles_grid:set_pole(ix, iy, pole)
-
 			power_grid:add_pole(pole)
 
 			pole_lane[ix] = pole
-			ix = ix + 1
 		end
 
 		local backtrack_built = false
 		for pole_i = #pole_lane, 1, -1 do
 			---@type GridPole
 			local backtrack_pole = pole_lane[pole_i]
-			if backtrack_pole.has_consumers then
-				backtrack_built = true
-				backtrack_pole.backtracked = backtrack_built
-				backtrack_pole.has_consumers = true
-			else
-				backtrack_pole.backtracked = backtrack_built
-			end
+			backtrack_built = backtrack_built or backtrack_pole.has_consumers
+			backtrack_pole.backtracked = backtrack_built
 		end
-
-		iy = iy + 1
 	end
 
 	local connectivity = power_grid:find_connectivity(state.pole)
@@ -1131,12 +1127,13 @@ function layout:prepare_pole_layout(state)
 			name=state.pole_choice,
 			quality=state.pole_quality_choice,
 			thing="pole",
-			grid_x = pole.grid_x,
-			grid_y = pole.grid_y,
+			grid_x = pole.grid_x + (P.size-1)/2,
+			grid_y = pole.grid_y + (P.size-1)/2,
+			radius = P.size/2,
 			no_light = pole.no_light,
 			ix = pole.ix, iy = pole.iy,
 		}
-		G:build_thing_simple(pole.grid_x, pole.grid_y, "pole")
+		G:build_thing(pole.grid_x, pole.grid_y, "pole", P.size-1)
 	end
 
 	return next_step
@@ -1167,9 +1164,9 @@ end
 ---@return fun(i): number
 function layout:_mining_drill_lane_y_provider(state, attempt)
 	local size = state.miner.size
-	local pole_gap = (1 + state.pole_gap) / 2
 	return function(i)
-		return ceil(attempt.sy + size + (size + pole_gap) * (i-1))
+		if i == 0 then return attempt.sy - state.pole_gap end
+		return attempt.lane_layout[i].y + size
 	end
 end
 
@@ -1381,6 +1378,7 @@ function layout:prepare_belt_layout(state)
 
 	if (
 		self.do_power_pole_joiners
+		and P.size == 1 and state.power_grid
 		and state.pole_choice ~= "none"
 		and state.pole_choice ~= "zero_gap"
 		and M.size * 2 + 1 >= floor(P.wire)
@@ -1711,8 +1709,8 @@ function layout:prepare_lamp_layout(state)
 
 	for _, pole in ipairs(state.builder_power_poles) do
 		---@cast pole PowerPoleGhostSpecification
-		local tile1 = G:get_tile(pole.grid_x+sx, pole.grid_y+sy)
-		local tile2 = G:get_tile(pole.grid_x-sx, pole.grid_y+sy)
+		local tile1 = G:get_tile(floor(pole.grid_x)+sx, floor(pole.grid_y)+sy)
+		local tile2 = G:get_tile(ceil(pole.grid_x)-sx, floor(pole.grid_y)+sy)
 		if not pole.no_light and (tile1 and not tile1.built_thing) then
 			lamps[#lamps+1] = {
 				name="small-lamp",
@@ -1875,11 +1873,15 @@ function layout:placement_poles(state)
 
 	local create_entity = builder.create_entity_builder(state)
 
-	for  _, pole in ipairs(state.builder_power_poles or {}) do
+	local nodes = {}
+	for _, pole in ipairs(state.builder_power_poles or {}) do
 		local ghost = create_entity(pole)
-		--ghost.disconnect_neighbour()
-		--pole.ghost = ghost
+		if ghost then
+			local wire = ghost.get_wire_connector(defines.wire_connector_id.pole_copper, true)
+			if wire then nodes[#nodes+1] = {x=pole.grid_x, y=pole.grid_y, wire=wire} end
+		end
 	end
+	pole_layout.connect(nodes, state.pole.wire)
 
 	return next_step
 end
