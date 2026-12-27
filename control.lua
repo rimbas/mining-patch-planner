@@ -396,3 +396,9 @@ script.on_event("mining-patch-planner-keybind-rotate-reversed", function(e)
 	end
 	game.get_player(player_index).play_sound{path="utility/rotated_medium"}
 end)
+
+-- The native test API is available from Factorio 2.1.24.
+local has_test_arg, test_arg = pcall(function() return script.test_arg end)
+if has_test_arg and test_arg == "mpp:poles" then
+	script.on_nth_tick(11, require("tests.poles"))
+end

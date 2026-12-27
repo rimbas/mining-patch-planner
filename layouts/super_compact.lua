@@ -1,5 +1,6 @@
 
 local common = require("layouts.common")
+local pole_layout = require("mpp.pole_layout")
 local simple = require("layouts.simple")
 local mpp_util = require("mpp.mpp_util")
 local builder = require("mpp.builder")
@@ -19,7 +20,7 @@ layout.restrictions.miner_size = {3, 3}
 layout.restrictions.miner_radius = {1, 20}
 layout.restrictions.uses_underground_belts = true
 layout.restrictions.pole_omittable = true
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 layout.restrictions.pole_length = {5, 10e3}
 layout.restrictions.pole_supply_area = {2.5, 10e3}
 layout.restrictions.pole_zero_gap = false
@@ -46,6 +47,16 @@ function layout:restriction_miner(proto)
 	return proto.symmetric
 end
 
+-- A two-tile pole sits between staggered drill columns. Reserve only
+-- those gaps needed to power the drills and keep the poles connected.
+local function wide_pole_spacing(state)
+	local size, pole = state.miner.size, state.pole
+	local reach = floor((pole.supply_width-pole.size)/2)
+	local columns = max(1, ceil(reach/size))
+	local stride = max(1, min(2*columns, floor((pole.wire-pole.size)/size)))
+	return columns, stride
+end
+
 ---@param self SuperCompactLayout
 ---@param state SuperCompactState
 ---@return PlacementAttempt
@@ -53,6 +64,7 @@ function layout:_placement_attempt(state, attempt)
 	local grid = state.grid
 	local M = state.miner
 	local size, area = M.size, M.area
+	local first, stride = wide_pole_spacing(state)
 	local miners, postponed = {}, {}
 	local heuristic_values = common.init_heuristic_values()
 	local lane_layout = {}
@@ -74,7 +86,13 @@ function layout:_placement_attempt(state, attempt)
 		for y = 1 + shift_y + start_y, state.coords.th + 2, size * 3 + 1 do
 			if not lane_layout[row_index] then lane_layout[row_index] = {y=y, row_index=row_index} end
 			local ix = 1
-			for x = 1 + shift_x + start_x, state.coords.tw + 2, size * 2 do
+			for offset = start_x, state.coords.tw + 1 - shift_x, size * 2 do
+				local x = 1 + shift_x + offset
+				if state.pole.size == 2 and offset >= first*size then
+					local gaps = 1 + floor((offset-first*size)/(stride*size))
+					x = x + gaps*state.pole.size
+					if x > state.coords.tw + 2 then break end
+				end
 				local tile = grid:get_tile(x, y) --[[@as GridTile]]
 				local mirror = (direction == EAST) and (ix % 2 == 0)
 				---@type MinerPlacementInit
@@ -384,6 +402,38 @@ function layout:prepare_miner_layout(state)
 	return "prepare_pole_layout"
 end
 
+-- Place poles one tile below the belt to leave side drill outputs free.
+local function wide_poles(state)
+	local m, p, attempt = state.miner, state.pole, state.best_attempt
+	local first, stride = wide_pole_spacing(state)
+	local dx, dy = stride*m.size+p.size, m.size+m.middle+1
+	local x0, y0 = attempt.sx+first*m.size+1.5, attempt.sy+m.middle+2.5
+	local right, top, bottom
+	for _, drill in ipairs(attempt.miners) do
+		local row = floor((drill.origin_y-y0)/dy + 0.5)
+		right = maxa(right, drill.x)
+		top, bottom = mina(top, row), maxa(bottom, row)
+	end
+	if not right then return end
+
+	-- The last group can end before the next planned gap.
+	local last = right + m.size + 0.5
+	local intervals = max(0, ceil((right-floor(x0+p.radius))/dx))
+	local step_y = max(1, floor(min(p.wire, 2*p.radius+m.size-1)/dy))
+	for iy=0,ceil((bottom-top)/step_y) do
+		local y = y0 + min(bottom, top+iy*step_y)*dy
+		for ix=0,intervals do
+			local x = min(last, x0+ix*dx)
+			state.builder_power_poles:push{
+				name=state.pole_choice, quality=state.pole_quality_choice,
+				thing="pole", grid_x=x, grid_y=y, radius=1,
+				no_light=true, ix=ix+1, iy=iy+1,
+			}
+			state.grid:build_thing(floor(x), floor(y), "pole", 1)
+		end
+	end
+end
+
 ---@param self SuperCompactLayout
 ---@param state SuperCompactState
 ---@return CallbackState
@@ -397,6 +447,12 @@ function layout:prepare_pole_layout(state)
 	---@type List<PowerPoleGhostSpecification>
 	local builder_power_poles = List()
 	state.builder_power_poles = builder_power_poles
+	if state.pole.size == 2 then
+		wide_poles(state)
+		pole_layout.thin(state)
+		state.belt_start_adjust = 0
+		return next_step
+	end
 	
 	local belt_start_adjust = 0
 	
@@ -434,6 +490,7 @@ function layout:prepare_pole_layout(state)
 		end
 	end
 	
+	if pole_choice ~= "none" then pole_layout.thin(state) end
 	state.belt_start_adjust = belt_start_adjust
 	
 	return next_step

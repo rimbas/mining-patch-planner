@@ -3,6 +3,7 @@ local common   = require("layouts.common")
 local renderer = require("mpp.render_util")
 local drawing  = require("mpp.drawing")
 local pole_grid_mt = require("mpp.pole_grid_mt")
+local pole_layout = require("mpp.pole_layout")
 
 local floor, ceil = math.floor, math.ceil
 local min, max, mina, maxa = math.min, math.max, math.mina, math.maxa
@@ -20,7 +21,7 @@ layout.translation = {"", "[entity=transport-belt] ", {"mpp.settings_layout_choi
 layout.restrictions.miner_size = {1, 10e3}
 layout.restrictions.miner_radius = {1, 10e3}
 layout.restrictions.pole_omittable = true
-layout.restrictions.pole_width = {1, 1}
+layout.restrictions.pole_width = {1, 2}
 layout.restrictions.pole_length = {7.5, 10e3}
 layout.restrictions.pole_supply_area = {2.5, 10e3}
 layout.restrictions.pole_zero_gap = false
@@ -249,6 +250,11 @@ end
 ---@param self SparseLayout
 ---@param state SimpleState
 function layout:prepare_pole_layout(state)
+	if state.pole.place ~= false and (state.pole.size == 2 or state.miner.name == "electric-mining-drill" or state.miner.name == "big-mining-drill") then
+		pole_layout.place_sparse(state)
+		pole_layout.thin(state)
+		return "prepare_belt_layout"
+	end
 	local next_step ="prepare_belt_layout"
 	
 	local C, M, G, P, A = state.coords, state.miner, state.grid, state.pole, state.best_attempt
@@ -487,6 +493,7 @@ function layout:prepare_belt_layout(state)
 	
 	if (
 		self.do_power_pole_joiners
+		and state.power_grid
 		and state.pole_choice ~= "none"
 		and state.pole_choice ~= "zero_gap"
 		and M.size * 2 + 1 >= floor(P.wire)

@@ -371,21 +371,21 @@ function render_util.draw_pole_layout_simple(player_data, event)
 			}
 		end
 
-		---@diagnostic disable-next-line: param-type-mismatch
-		local coverage = mpp_util.calculate_pole_coverage_simple(player_data.choices, count, 1)
+		local offsets = mpp_util.calculate_pole_coverage_simple(player_data.choices, count)
 
 		renderer.draw_circle{
 			x=x+.5, y=y-0.5, radius = .25, color={0.7, 0.7, 0.7},
 		}
-		for i = coverage.pole_start, coverage.full_miner_width, coverage.pole_step do
+		for _,offset in ipairs(offsets) do
+			local center = x + offset + pole.size/2
 			renderer.draw_circle{
-				x = x + i + .5,
-				y = y - .5,
+				x = center,
+				y = y - pole.size/2,
 				radius = 0.3, width=2,
 				color = {0, 1, 1},
 			}
 			renderer.draw_line{
-				x = x + i +.5 - pole.supply_width / 2+.2,
+				x = center - pole.supply_width / 2+.2,
 				y = y - .2,
 				h = 0,
 				w = pole.supply_width-.4,
@@ -393,7 +393,7 @@ function render_util.draw_pole_layout_simple(player_data, event)
 				width = 2,
 			}
 			renderer.draw_line{
-				x = x + i +.5 - pole.supply_width / 2 + .2,
+				x = center - pole.supply_width / 2 + .2,
 				y = y - .7,
 				h = .5,
 				w = 0,
@@ -401,7 +401,7 @@ function render_util.draw_pole_layout_simple(player_data, event)
 				width = 2,
 			}
 			renderer.draw_line{
-				x = x + i +.5 + pole.supply_width / 2 - .2,
+				x = center + pole.supply_width / 2 - .2,
 				y = y - .7,
 				h = .5,
 				w = 0,
