@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 1.7.24
+Date: 2026-12-27
+  Bugfixes:
+    - Fix belt planner deleting selected item if changing cursor stack during the planning duration.
+      (Can still right-click the "Give belt planner" button to get it without re-planning)
+---------------------------------------------------------------------------------------------------
 Version: 1.7.23
 Date: 2026-12-13
   Features:

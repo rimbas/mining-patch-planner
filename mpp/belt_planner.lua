@@ -102,6 +102,9 @@ end
 function belt_planner.give_blueprint(state, spec)
 	local ply = state.player
 	local stack = ply.cursor_stack --[[@as LuaItemStack]]
+	
+	if not ply.clear_cursor() then return end
+	
 	stack.set_stack("mpp-blueprint-belt-planner")
 	
 	---@type BlueprintEntity[]
